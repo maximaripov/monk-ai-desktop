@@ -13,7 +13,7 @@ Get the installer for your computer from [Releases](../../releases/latest):
 
 Then open Monk AI, download a model, tap Run, and scan the pairing code from the phone app (Settings > Your computer). Tick "Start Monk AI when this computer starts" to keep it ready.
 
-The installers are not signed yet: Windows may show "Windows protected your PC" (click More info, then Run anyway), and on a Mac right-click the app and choose Open.
+**"Windows protected your PC"?** Click **More info**, then **Run anyway**. The installers are not signed yet. On a Mac, right-click the app and choose **Open**.
 
 ## Build it yourself
 
