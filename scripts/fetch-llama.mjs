@@ -5,7 +5,7 @@
 // processor without one. Mac builds use Metal. Windows ARM stays on the processor build.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const TAG = 'b13171';
@@ -40,8 +40,10 @@ rmSync(archive);
 // The Mac and Linux archives hold one folder (llama-<tag>/); the Windows ones are flat.
 const top = readdirSync(tmp);
 const from = top.length === 1 && statSync(join(tmp, top[0])).isDirectory() ? join(tmp, top[0]) : tmp;
-// dereference: library version symlinks become plain files, which every installer format can carry.
-cpSync(from, out, { recursive: true, dereference: true });
+// Each file is copied on its own, following links: library version symlinks (libllama-common.1.dylib) become
+// plain files, which every installer format carries. cpSync's dereference dropped them on a Mac (2026-12-12).
+mkdirSync(out, { recursive: true });
+for (const f of readdirSync(from)) if (statSync(join(from, f)).isFile()) copyFileSync(join(from, f), join(out, f));
 rmSync(tmp, { recursive: true, force: true });
 // Only the server and its libraries ship with the app; the other llama tools are not needed.
 // Programs are .exe files or files with no extension; libraries (.dll, .so, .dylib, such as llama-common.dll) all stay.

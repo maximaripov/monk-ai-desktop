@@ -45,7 +45,7 @@ jobs:
       - run: node scripts/fetch-llama.mjs ${{ matrix.llama }}
       - name: The bundled llama-server runs here
         shell: bash
-        run: src-tauri/llama/llama-server* --version
+        run: src-tauri/llama/llama-server${{ runner.os == 'Windows' && '.exe' || '' }} --version
       - run: npx tauri build --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
