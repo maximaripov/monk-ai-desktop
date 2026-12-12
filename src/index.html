@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="styles.css" />
+    <title>Monk AI</title>
+    <script type="module" src="/main.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Monk AI</h1>
+      <p class="muted">Runs a bigger model on this computer. Your paired phone uses it on the same Wi-Fi, encrypted end to end.</p>
+
+      <section>
+        <h2>Model</h2>
+        <p id="model">No model running.</p>
+        <div id="models"></div>
+        <div class="row">
+          <button id="pick">Use a GGUF file…</button>
+          <button id="stop" class="plain">Stop model</button>
+        </div>
+        <p id="note" class="muted"></p>
+      </section>
+
+      <section>
+        <h2>Pair your phone</h2>
+        <p class="muted">In Monk AI on your phone: Settings &gt; Your computer &gt; Pair. Scan this code. Anyone who sees it can use this computer's model, so only show it to your own phone.</p>
+        <div id="qr" class="qr hidden"></div>
+        <div class="row">
+          <button id="show">Show pairing code</button>
+          <button id="repair" class="plain">New code (unpairs phones)</button>
+        </div>
+        <p id="addr" class="muted"></p>
+      </section>
+
+      <section>
+        <h2>Start</h2>
+        <label><input type="checkbox" id="autostart" /> Start Monk AI when this computer starts</label>
+        <p class="muted">Monk AI opens with the last model you ran, so your phone can use it whenever this computer is on.</p>
+      </section>
+    </main>
+  </body>
+</html>

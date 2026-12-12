@@ -1,0 +1,66 @@
+// Runs llama.cpp's llama-server as a child process, bound to 127.0.0.1 only. The phone never reaches it
+// directly: it goes through the encrypted link in link.rs.
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+pub const CONTEXT_TOKENS: u32 = 8192;
+
+pub struct Server {
+    child: Child,
+    pub port: u16,
+    // A fresh key each launch, so other programs and web pages on this PC cannot use the server on 127.0.0.1.
+    pub api_key: String,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_port() -> std::io::Result<u16> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+}
+
+pub async fn start(binary: &Path, model: &Path) -> Result<Server, String> {
+    let port = free_port().map_err(|e| e.to_string())?;
+    let api_key: String = {
+        use rand::RngCore;
+        let mut b = [0u8; 24];
+        rand::rngs::OsRng.fill_bytes(&mut b);
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    };
+    let mut cmd = Command::new(binary);
+    cmd.arg("-m").arg(model)
+        .args(["-c", &CONTEXT_TOKENS.to_string(), "--host", "127.0.0.1", "--port", &port.to_string()])
+        // jinja: tool calling. reasoning none: thoughts stay in the text as <think>, which the phone already splits.
+        .args(["--jinja", "--reasoning-format", "none", "-ngl", "99", "--api-key", &api_key])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let child = cmd.spawn().map_err(|e| format!("llama-server could not start: {e}"))?;
+    let server = Server { child, port, api_key };
+    let health = format!("http://127.0.0.1:{port}/health");
+    let started = Instant::now();
+    let client = reqwest::Client::new();
+    // Loading a big model can take a while; give up after two minutes.
+    while started.elapsed() < Duration::from_secs(120) {
+        if let Ok(r) = client.get(&health).send().await {
+            if r.status().is_success() {
+                return Ok(server);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    Err("The model did not finish loading in two minutes.".into())
+}
+
+pub fn binary_in(resource_dir: &Path) -> PathBuf {
+    resource_dir.join("llama").join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" })
+}
