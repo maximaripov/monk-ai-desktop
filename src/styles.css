@@ -12,3 +12,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 .model { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; }
 .qr { background: #fff; border-radius: 10px; padding: 8px; width: 236px; margin-top: 8px; }
 .hidden { display: none; }
+.log { max-height: 360px; overflow-y: auto; margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.msg { padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; max-width: 85%; }
+.msg.user { align-self: flex-end; background: #208aef; color: #fff; }
+.msg.assistant { align-self: flex-start; background: rgba(127,127,127,0.15); }
+#text { flex: 1; border-radius: 10px; border: 1px solid #8884; padding: 9px 12px; font-size: 14px; background: transparent; color: inherit; }
+select { border-radius: 10px; padding: 6px 10px; font-size: 14px; max-width: 100%; }

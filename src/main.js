@@ -15,6 +15,7 @@ async function refresh() {
   $('stop').disabled = !s.running;
   $('addr').textContent = s.linkError ?? `This computer: ${s.ip}, port ${s.port}. If Windows asks, allow Monk AI on private networks.`;
   $('qr').innerHTML = s.qr;
+  $('keyfile').classList.toggle('hidden', !s.keyFile);
   const list = $('models');
   list.replaceChildren(
     ...s.models.map((m) => {
@@ -91,6 +92,68 @@ $('repair').onclick = async () => {
   refresh();
 };
 
+// Plan 7b chat window.
+let chatId = null;
+let chatBusy = false;
+
+function bubble(role, text) {
+  const d = document.createElement('div');
+  d.className = `msg ${role}`;
+  d.textContent = text;
+  $('log').append(d);
+  $('log').scrollTop = $('log').scrollHeight;
+  return d;
+}
+
+async function loadChats() {
+  const list = await invoke('chat_list');
+  const sel = $('chats');
+  sel.replaceChildren(new Option('New chat', ''), ...list.map((c) => new Option(c.title, c.id)));
+  sel.value = chatId ?? '';
+}
+
+async function openChat(id) {
+  chatId = id || null;
+  $('log').replaceChildren();
+  if (chatId) for (const m of await invoke('chat_open', { id: chatId })) bubble(m.role, m.content);
+}
+
+$('chats').onchange = (e) => openChat(e.target.value);
+$('say').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('text').value.trim();
+  if (!text || chatBusy) return;
+  chatBusy = true;
+  $('send').disabled = true;
+  $('chatnote').textContent = '';
+  $('text').value = '';
+  bubble('user', text);
+  const reply = bubble('assistant', '…');
+  let got = '';
+  const off = await listen('chat-token', (ev) => {
+    got += ev.payload.token;
+    reply.textContent = got;
+    $('log').scrollTop = $('log').scrollHeight;
+  });
+  try {
+    chatId = await invoke('chat_send', { conversationId: chatId, text });
+    await loadChats();
+  } catch (err) {
+    reply.remove();
+    $('chatnote').textContent = String(err);
+  }
+  off();
+  chatBusy = false;
+  $('send').disabled = false;
+};
+
+$('wipe').onclick = async () => {
+  if (!confirm('Delete the copy of your Monk AI data on this computer? A paired phone puts it back at its next sync; unpair first to stop that.')) return;
+  await invoke('wipe_synced');
+  await openChat('');
+  await loadChats();
+};
+
 $('autostart').onchange = async (e) => {
   try {
     await invoke('set_autostart', { on: e.target.checked });
@@ -101,6 +164,7 @@ $('autostart').onchange = async (e) => {
 };
 
 (async () => {
+  loadChats();
   $('autostart').checked = await invoke('autostart');
   const s = await invoke('status');
   const last = JSON.parse(localStorage.getItem(LAST) ?? 'null');
@@ -108,3 +172,5 @@ $('autostart').onchange = async (e) => {
   else refresh();
 })();
 setInterval(refresh, 3000);
+// Chats from the phone arrive with its syncs.
+setInterval(() => !chatBusy && loadChats(), 15000);

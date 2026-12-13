@@ -1,15 +1,17 @@
 // Monk AI for your computer (Plan 7a): runs a bigger model with llama.cpp and lets the paired phone use it
 // over the local network, end-to-end encrypted with a key shared by QR code.
 mod crypto;
+mod keys;
 mod link;
 mod llama;
+mod store;
+mod chat;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 use futures_util::StreamExt;
-use rand::RngCore;
 use serde_json::{Value, json};
 use tauri::{Emitter, Manager};
 use tokio::sync::Mutex;
@@ -25,6 +27,11 @@ pub struct Shared {
     pub replay: link::ReplayLock,
     pub state: Mutex<St>,
     pub link_error: Mutex<Option<String>>,
+    // Plan 7b: the synced copy of the phone's data. std Mutex: rusqlite calls are blocking and short.
+    pub store: std::sync::Mutex<store::Store>,
+    // Where the keys live; File means the OS secure store could not be used.
+    pub key_source: keys::KeySource,
+    vault: keys::OsVault,
     data_dir: PathBuf,
     resource_dir: PathBuf,
 }
@@ -36,35 +43,12 @@ const MODELS: &[(&str, &str, &str)] = &[
     ("qwen3-4b-q4", "Qwen3 4B", "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf"),
 ];
 
-fn new_key() -> crypto::Key {
-    let mut k = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut k);
-    k
-}
-
-fn key_path(dir: &PathBuf) -> PathBuf {
-    dir.join("pairing.key")
-}
-
-// The pairing key lives in the app's own data folder. A new pairing replaces it, so old phones stop working.
-fn load_or_create_key(dir: &PathBuf) -> crypto::Key {
-    if let Ok(raw) = std::fs::read(key_path(dir)) {
-        if let Ok(k) = <[u8; 32]>::try_from(raw.as_slice()) {
-            return k;
-        }
-    }
-    let k = new_key();
-    let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(key_path(dir), k);
-    k
-}
-
 fn models_dir(s: &Shared) -> PathBuf {
     s.data_dir.join("models")
 }
 
 fn pair_code(ip: &str, key: &crypto::Key) -> String {
-    format!("monk1|{ip}|{}|{}", link::PORT, B64URL.encode(key))
+    format!("monk1|{ip}|{}|{}", link::port(), B64URL.encode(key))
 }
 
 fn qr_svg(text: &str) -> String {
@@ -84,10 +68,11 @@ async fn status(shared: tauri::State<'_, Arc<Shared>>) -> Result<Value, String> 
         "running": st.server.is_some(),
         "loading": st.loading,
         "ip": ip,
-        "port": link::PORT,
+        "port": link::port(),
         "code": code,
         "qr": qr_svg(&code),
         "linkError": *shared.link_error.lock().await,
+        "keyFile": shared.key_source == keys::KeySource::File,
         "models": MODELS.iter().map(|m| json!({ "id": m.0, "name": m.1, "downloaded": downloaded.contains(&m.0) })).collect::<Vec<_>>(),
     }))
 }
@@ -161,10 +146,96 @@ async fn download(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, 
 
 #[tauri::command]
 async fn new_pairing(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), String> {
-    let k = new_key();
-    std::fs::write(key_path(&shared.data_dir), k).map_err(|e| e.to_string())?;
+    // A new pairing key; the synced copy stays (it is sealed with the storage key).
+    let k = keys::new_key();
+    keys::save(&shared.vault, "pairing", &shared.data_dir, &k);
     *shared.key.lock().await = k;
     Ok(())
+}
+
+// Plan 7b: the chat window. Chats made here are records too, so they sync to the phone.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+fn messages_of(st: &store::Store, conversation_id: &str) -> Vec<store::Record> {
+    let mut m: Vec<_> = st.list("messages").into_iter().filter(|r| r.data["conversation_id"].as_str() == Some(conversation_id)).collect();
+    m.sort_by_key(|r| r.data["created_at"].as_i64().unwrap_or(0));
+    m
+}
+
+#[tauri::command]
+fn chat_list(shared: tauri::State<'_, Arc<Shared>>) -> Vec<Value> {
+    let st = shared.store.lock().unwrap();
+    let mut c = st.list("conversations");
+    c.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
+    c.iter().map(|r| json!({ "id": r.id, "title": r.data["title"].as_str().unwrap_or("Chat") })).collect()
+}
+
+#[tauri::command]
+fn chat_open(shared: tauri::State<'_, Arc<Shared>>, id: String) -> Vec<Value> {
+    let st = shared.store.lock().unwrap();
+    messages_of(&st, &id).iter().map(|r| json!({ "role": r.data["role"], "content": r.data["content"] })).collect()
+}
+
+fn put(shared: &Shared, r: store::Record) -> Result<(), String> {
+    shared.store.lock().map_err(|_| "The synced data is not available.".to_string())?.push(&[r]).map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn message(conversation_id: &str, role: &str, content: &str) -> store::Record {
+    let at = now_ms();
+    store::Record {
+        table: "messages".into(),
+        id: chat::new_id(at),
+        updated_at: at,
+        deleted: 0,
+        data: json!({ "conversation_id": conversation_id, "role": role, "content": content, "created_at": at }),
+    }
+}
+
+#[tauri::command]
+async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String) -> Result<String, String> {
+    let (port, api_key, model) = {
+        let st = shared.state.lock().await;
+        let s = st.server.as_ref().ok_or("Run a model first.")?;
+        (s.port, s.api_key.clone(), st.model_name.clone().unwrap_or_else(|| "a local model".into()))
+    };
+    let id = match conversation_id {
+        Some(id) => id,
+        None => {
+            let at = now_ms();
+            let id = chat::new_id(at);
+            put(&shared, store::Record { table: "conversations".into(), id: id.clone(), updated_at: at, deleted: 0, data: json!({ "title": chat::title_from(&text), "created_at": at, "assistant_id": null }) })?;
+            id
+        }
+    };
+    put(&shared, message(&id, "user", &text))?;
+    let prompt = {
+        let st = shared.store.lock().map_err(|_| "The synced data is not available.")?;
+        let agent = st.get("conversations", &id).and_then(|c| c.data["assistant_id"].as_str().and_then(|a| st.get("assistants", a)));
+        chat::build_prompt(&st.list("memories"), agent.as_ref(), &messages_of(&st, &id), &model)
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
+    tauri::async_runtime::spawn(link::chat(port, api_key, json!({ "messages": prompt }), tx));
+    let mut reply = String::new();
+    while let Some(l) = rx.recv().await {
+        if let Some(e) = l["error"].as_str() {
+            return Err(e.to_string());
+        }
+        if let Some(t) = l["token"].as_str() {
+            let _ = app.emit("chat-token", json!({ "id": id, "token": t }));
+        }
+        if l["done"] == true {
+            reply = l["content"].as_str().unwrap_or("").to_string();
+        }
+    }
+    put(&shared, message(&id, "assistant", reply.trim()))?;
+    Ok(id)
+}
+
+#[tauri::command]
+fn wipe_synced(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), String> {
+    shared.store.lock().map_err(|_| "The synced data is not available.".to_string())?.wipe().map_err(|e| e.to_string())
 }
 
 // Start with the computer: the Run key on Windows, a login item on Mac, an autostart entry on Linux.
@@ -188,10 +259,23 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+            // MONK_DATA_DIR: a separate data folder and key names, for a test copy that must not touch the real pairing.
+            let test_dir = std::env::var("MONK_DATA_DIR").ok().map(PathBuf::from);
+            let vault = keys::OsVault(if test_dir.is_some() { "Monk AI test" } else { "Monk AI" });
+            let data_dir = match test_dir { Some(d) => d, None => app.path().app_data_dir()? };
             let resource_dir = app.path().resource_dir()?;
+            let (pairing, src_a) = keys::load_or_create(&vault, "pairing", &data_dir);
+            // The test copy writes its pairing code for the end-to-end check (never the real app).
+            if std::env::var("MONK_DATA_DIR").is_ok() {
+                let _ = std::fs::write(data_dir.join("pair-code.txt"), pair_code("127.0.0.1", &pairing));
+            }
+            let (storage, src_b) = keys::load_or_create(&vault, "storage", &data_dir);
+            let store = store::Store::open(&data_dir.join("synced.db"), storage)?;
             let shared = Arc::new(Shared {
-                key: Mutex::new(load_or_create_key(&data_dir)),
+                key: Mutex::new(pairing),
+                store: std::sync::Mutex::new(store),
+                vault,
+                key_source: if src_a == keys::KeySource::Os && src_b == keys::KeySource::Os { keys::KeySource::Os } else { keys::KeySource::File },
                 replay: Mutex::new(link::Replay::default()),
                 state: Mutex::new(St { server: None, model_name: None, loading: false }),
                 link_error: Mutex::new(None),
@@ -217,7 +301,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart])
+        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.

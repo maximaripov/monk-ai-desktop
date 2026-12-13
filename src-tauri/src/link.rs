@@ -11,7 +11,12 @@ use tokio::sync::Mutex;
 
 use crate::{Shared, crypto};
 
-pub const PORT: u16 = 47100;
+pub const DEFAULT_PORT: u16 = 47100;
+
+// MONK_PORT (with MONK_DATA_DIR) runs a second copy for testing next to the installed app.
+pub fn port() -> u16 {
+    std::env::var("MONK_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT)
+}
 const MAX_AGE_MS: i64 = 120_000;
 
 fn now_ms() -> i64 {
@@ -35,7 +40,7 @@ impl Replay {
 pub fn router(shared: Arc<Shared>) -> Router {
     Router::new()
         .route("/monk/v1", post(handle))
-        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(shared)
 }
 
@@ -79,9 +84,66 @@ async fn handle(State(shared): State<Arc<Shared>>, body: String) -> Response {
             let body = req["body"].clone();
             tokio::spawn(chat(port, api_key, body, tx));
         }
+        Some(op @ ("sync.push" | "sync.pull" | "sync.wipe")) => {
+            let (op, body, shared) = (op.to_string(), req["body"].clone(), shared.clone());
+            tokio::spawn(async move {
+                let out = tokio::task::spawn_blocking(move || sync_lines(&shared.store, &op, &body)).await.unwrap_or_default();
+                for l in out {
+                    if tx.send(l).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
         _ => return deny(),
     }
     lines(key, id.to_string(), rx)
+}
+
+// Plan 7b sync ops; the phone's src/sync/sync.ts speaks the same format. Every answer names the store id.
+pub fn sync_lines(store: &std::sync::Mutex<crate::store::Store>, op: &str, body: &Value) -> Vec<Value> {
+    const BATCH: usize = 500;
+    let Ok(mut s) = store.lock() else { return vec![json!({ "error": "The synced data is not available." })] };
+    let fail = |e: rusqlite::Error| vec![json!({ "error": format!("Sync failed on the computer: {e}") })];
+    match op {
+        "sync.push" => {
+            let Ok(recs) = serde_json::from_value::<Vec<crate::store::Record>>(body["records"].clone()) else {
+                return vec![json!({ "error": "Bad sync records." })];
+            };
+            if recs.iter().any(|r| !crate::store::TABLES.contains(&r.table.as_str())) {
+                return vec![json!({ "error": "Unknown sync table." })];
+            }
+            match s.push(&recs) {
+                Ok(last) => vec![json!({ "storeId": s.store_id(), "last": last })],
+                Err(e) => fail(e),
+            }
+        }
+        "sync.pull" => {
+            let mut after = body["after"].as_i64().unwrap_or(0);
+            let mut out = vec![];
+            loop {
+                let recs = match s.pull(after, BATCH) {
+                    Ok(r) => r,
+                    Err(e) => return fail(e),
+                };
+                let n = recs.len();
+                if n == 0 {
+                    break;
+                }
+                after = s.change_no_of(&recs[n - 1]).unwrap_or(after);
+                out.push(json!({ "records": recs }));
+                if n < BATCH {
+                    break;
+                }
+            }
+            out.push(json!({ "storeId": s.store_id(), "done": true, "last": s.last() }));
+            out
+        }
+        _ => match s.wipe() {
+            Ok(()) => vec![json!({ "storeId": s.store_id() })],
+            Err(e) => fail(e),
+        },
+    }
 }
 
 // Only these fields are passed to llama-server; the phone cannot set anything else (paths, slots, grammar files).
@@ -101,7 +163,7 @@ fn to_openai(b: &Value) -> Value {
     out
 }
 
-async fn chat(port: u16, api_key: String, body: Value, tx: tokio::sync::mpsc::Sender<Value>) {
+pub(crate) async fn chat(port: u16, api_key: String, body: Value, tx: tokio::sync::mpsc::Sender<Value>) {
     let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
     let res = match reqwest::Client::new().post(url).bearer_auth(api_key).json(&to_openai(&body)).send().await {
         Ok(r) if r.status().is_success() => r,
@@ -171,8 +233,9 @@ async fn chat(port: u16, api_key: String, body: Value, tx: tokio::sync::mpsc::Se
 }
 
 pub async fn serve(shared: Arc<Shared>) {
-    let Ok(listener) = tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await else {
-        *shared.link_error.lock().await = Some(format!("Port {PORT} is in use. Close the other Monk AI window."));
+    let port = port();
+    let Ok(listener) = tokio::net::TcpListener::bind(("0.0.0.0", port)).await else {
+        *shared.link_error.lock().await = Some(format!("Port {port} is in use. Close the other Monk AI window."));
         return;
     };
     let _ = axum::serve(listener, router(shared)).await;
@@ -183,6 +246,51 @@ pub type ReplayLock = Mutex<Replay>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn store() -> std::sync::Mutex<crate::store::Store> {
+        std::sync::Mutex::new(crate::store::Store::open(std::path::Path::new(":memory:"), [5u8; 32]).unwrap())
+    }
+    fn recs(n: usize) -> Value {
+        json!({ "records": (0..n).map(|i| json!({ "table": "notes", "id": format!("n{i}"), "updated_at": 1, "deleted": 0, "data": { "title": "t" } })).collect::<Vec<_>>() })
+    }
+
+    #[test]
+    fn push_then_pull_round_trips_records() {
+        let s = store();
+        let a = sync_lines(&s, "sync.push", &recs(2));
+        assert_eq!(a[0]["last"], 2);
+        let p = sync_lines(&s, "sync.pull", &json!({ "after": 0 }));
+        assert_eq!(p[0]["records"][1]["id"], "n1");
+        assert_eq!(p[0]["records"][0]["data"]["title"], "t");
+        assert_eq!(p.last().unwrap()["done"], true);
+    }
+
+    #[test]
+    fn pull_streams_in_batches_of_500_then_done() {
+        let s = store();
+        sync_lines(&s, "sync.push", &recs(501));
+        let p = sync_lines(&s, "sync.pull", &json!({ "after": 0 }));
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[0]["records"].as_array().unwrap().len(), 500);
+        assert_eq!(p[1]["records"].as_array().unwrap().len(), 1);
+        assert_eq!(p[2]["last"], 501);
+    }
+
+    #[test]
+    fn every_sync_reply_names_the_store_id() {
+        let s = store();
+        let id = sync_lines(&s, "sync.push", &recs(1))[0]["storeId"].clone();
+        assert!(id.as_str().is_some_and(|x| !x.is_empty()));
+        assert_eq!(sync_lines(&s, "sync.pull", &json!({ "after": 0 })).last().unwrap()["storeId"], id);
+        assert_ne!(sync_lines(&s, "sync.wipe", &json!({}))[0]["storeId"], id);
+    }
+
+    #[test]
+    fn unknown_table_is_refused() {
+        let s = store();
+        let r = sync_lines(&s, "sync.push", &json!({ "records": [{ "table": "settings", "id": "x", "updated_at": 1, "deleted": 0, "data": {} }] }));
+        assert!(r[0]["error"].is_string());
+    }
 
     #[test]
     fn replay_refuses_repeats_and_old_requests() {

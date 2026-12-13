@@ -1,0 +1,132 @@
+// Plan 7b: the chat window on the computer. It reads the synced memories and agents and stores its chats as
+// records, so they sync to the phone like chats made there. This prompt is the desktop's own, kept short.
+use rand::Rng;
+use serde_json::{Value, json};
+
+use crate::store::Record;
+
+const MAX_FACTS: usize = 60;
+
+// Same shape as the phone's ids: base-36 milliseconds, a dash, 8 random base-36 characters.
+pub fn new_id(now_ms: i64) -> String {
+    const A: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut n = now_ms.max(0) as u64;
+    let mut head = vec![];
+    loop {
+        head.push(A[(n % 36) as usize]);
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    head.reverse();
+    let mut rng = rand::thread_rng();
+    let tail: String = (0..8).map(|_| A[rng.gen_range(0..36)] as char).collect();
+    format!("{}-{tail}", String::from_utf8(head).unwrap_or_default())
+}
+
+// A chat's name: its first words, like the phone's fallbackTitle (40 characters, cut at a word).
+pub fn title_from(text: &str) -> String {
+    let s = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= 40 {
+        return if s.is_empty() { "New chat".into() } else { s };
+    }
+    let cut: String = s.chars().take(40).collect();
+    let cut = match cut.rfind(' ') {
+        Some(i) if i > 0 => cut[..i].to_string(),
+        _ => cut,
+    };
+    format!("{cut}…")
+}
+
+fn s<'a>(r: &'a Record, k: &str) -> &'a str {
+    r.data[k].as_str().unwrap_or("")
+}
+
+// memories: every live memory; agent: the chat's agent, if any; history: the chat's live messages, oldest first.
+pub fn build_prompt(memories: &[Record], agent: Option<&Record>, history: &[Record], model: &str) -> Vec<Value> {
+    let mut system = format!("You are Monk AI, a private assistant running on the user's own computer with {model}. Be brief and helpful.");
+    let agent_id = agent.map(|a| a.id.as_str());
+    // Shared facts, plus this chat's agent's own; never another agent's (same rule as the phone's listMemories).
+    let mut facts: Vec<&Record> = memories
+        .iter()
+        .filter(|m| m.deleted == 0 && !s(m, "fact").is_empty())
+        .filter(|m| match m.data["assistant_id"].as_str() {
+            None => true,
+            Some(a) => Some(a) == agent_id,
+        })
+        .collect();
+    facts.sort_by_key(|m| std::cmp::Reverse(m.data["created_at"].as_i64().unwrap_or(0)));
+    if !facts.is_empty() {
+        system.push_str("\n\nFacts the user told you before, in their words (\"I\" and \"my\" mean the user):");
+        for m in facts.iter().take(MAX_FACTS) {
+            system.push_str(&format!("\n- {}", s(m, "fact")));
+        }
+    }
+    if let Some(a) = agent {
+        if !s(a, "instructions").is_empty() {
+            system.push_str(&format!("\n\nInstructions for this chat:\n{}", s(a, "instructions")));
+        }
+    }
+    let mut out = vec![json!({ "role": "system", "content": system })];
+    for m in history.iter().filter(|m| m.deleted == 0) {
+        let role = s(m, "role");
+        if role == "user" || role == "assistant" {
+            out.push(json!({ "role": role, "content": s(m, "content") }));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(table: &str, id: &str, deleted: u8, data: Value) -> Record {
+        Record { table: table.into(), id: id.into(), updated_at: 1, deleted, data }
+    }
+
+    #[test]
+    fn plain_chat_prompt_leaves_out_agent_only_memories() {
+        let mems = [
+            rec("memories", "a", 0, json!({ "fact": "I like tea", "assistant_id": null, "created_at": 1 })),
+            rec("memories", "b", 0, json!({ "fact": "My deadlift is 100kg", "assistant_id": "coach", "created_at": 2 })),
+        ];
+        let plain = build_prompt(&mems, None, &[], "Qwen3 8B")[0]["content"].as_str().unwrap().to_string();
+        assert!(plain.contains("I like tea") && !plain.contains("deadlift"));
+        let coach = rec("assistants", "coach", 0, json!({ "name": "Coach", "instructions": "Be tough.", "own_memory": 1 }));
+        let with = build_prompt(&mems, Some(&coach), &[], "Qwen3 8B")[0]["content"].as_str().unwrap().to_string();
+        assert!(with.contains("deadlift") && with.contains("Be tough.") && with.contains("Qwen3 8B"));
+    }
+
+    #[test]
+    fn deleted_memories_are_left_out() {
+        let mems = [rec("memories", "a", 1, json!({ "fact": "gone", "created_at": 1 }))];
+        assert!(!build_prompt(&mems, None, &[], "m")[0]["content"].as_str().unwrap().contains("gone"));
+    }
+
+    #[test]
+    fn history_follows_the_system_message() {
+        let h = [
+            rec("messages", "1", 0, json!({ "role": "user", "content": "hi" })),
+            rec("messages", "2", 1, json!({ "role": "assistant", "content": "" })),
+        ];
+        let p = build_prompt(&[], None, &h, "m");
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[1], json!({ "role": "user", "content": "hi" }));
+    }
+
+    #[test]
+    fn new_chat_title_is_the_first_words_of_the_first_message() {
+        assert_eq!(title_from("  hi  "), "hi");
+        assert_eq!(title_from("what day of the week was november 22 1983 and why"), "what day of the week was november 22…");
+    }
+
+    #[test]
+    fn ids_look_like_the_phones() {
+        let id = new_id(1_797_000_000_000);
+        let (head, tail) = id.split_once('-').unwrap();
+        assert_eq!(i64::from_str_radix(head, 36).unwrap(), 1_797_000_000_000);
+        assert_eq!(tail.len(), 8);
+    }
+}
