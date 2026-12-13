@@ -1,7 +1,7 @@
 :root { font-family: -apple-system, "Segoe UI", sans-serif; color: #111; background: #fafafa; }
 @media (prefers-color-scheme: dark) { :root { color: #eee; background: #151718; } section { background: #212225 !important; } }
 main { max-width: 480px; margin: 0 auto; padding: 20px; }
-h1 { margin: 0 0 4px; }
+h1 { margin: 0 0 4px; line-height: 0; }
 h2 { font-size: 17px; margin: 0 0 8px; }
 section { background: #fff; border-radius: 14px; padding: 16px; margin-top: 16px; }
 .muted { color: #888; font-size: 14px; }
