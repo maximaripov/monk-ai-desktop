@@ -5,6 +5,7 @@ mod keys;
 mod link;
 mod llama;
 mod store;
+mod imported;
 mod chat;
 
 use std::path::PathBuf;
@@ -73,6 +74,7 @@ async fn status(shared: tauri::State<'_, Arc<Shared>>) -> Result<Value, String> 
         "qr": qr_svg(&code),
         "linkError": *shared.link_error.lock().await,
         "keyFile": shared.key_source == keys::KeySource::File,
+        "imported": imported::load(&shared.data_dir).iter().map(|i| json!({ "name": i.name, "path": i.path, "exists": std::path::Path::new(&i.path).exists() })).collect::<Vec<_>>(),
         "models": MODELS.iter().map(|m| json!({ "id": m.0, "name": m.1, "downloaded": downloaded.contains(&m.0) })).collect::<Vec<_>>(),
     }))
 }
@@ -96,6 +98,17 @@ async fn start_model(shared: tauri::State<'_, Arc<Shared>>, path: String, name: 
     st.server = Some(server);
     st.model_name = Some(name);
     Ok(())
+}
+
+#[tauri::command]
+fn import_model(shared: tauri::State<'_, Arc<Shared>>, path: String) -> Result<Value, String> {
+    let i = imported::add(&shared.data_dir, std::path::Path::new(&path))?;
+    Ok(json!({ "name": i.name, "path": i.path }))
+}
+
+#[tauri::command]
+fn remove_import(shared: tauri::State<'_, Arc<Shared>>, path: String) -> Result<(), String> {
+    imported::remove(&shared.data_dir, &path)
 }
 
 #[tauri::command]
@@ -301,7 +314,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced])
+        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.

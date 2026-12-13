@@ -31,6 +31,30 @@ async function refresh() {
       row.append(name, btn);
       return row;
     }),
+    // Imported models: the app remembers where the file is; Remove only takes it off this list.
+    ...s.imported.map((m) => {
+      const row = document.createElement('div');
+      row.className = 'model';
+      const name = document.createElement('span');
+      name.textContent = `${m.name} · imported${m.exists ? '' : ' · File not found'}${s.model === m.name ? ' · running' : ''}`;
+      name.title = m.path;
+      const btns = document.createElement('span');
+      const go = document.createElement('button');
+      go.className = 'plain';
+      go.textContent = 'Run';
+      go.disabled = busy || s.loading || !m.exists || s.model === m.name;
+      go.onclick = () => start(m.path, m.name);
+      const rm = document.createElement('button');
+      rm.className = 'plain';
+      rm.textContent = 'Remove';
+      rm.onclick = async () => {
+        await invoke('remove_import', { path: m.path });
+        refresh();
+      };
+      btns.append(go, rm);
+      row.append(name, btns);
+      return row;
+    }),
   );
 }
 
@@ -76,7 +100,13 @@ listen('download', (e) => note(`Downloading… ${gb(e.payload.got)}${e.payload.t
 
 $('pick').onclick = async () => {
   const path = await open({ multiple: false, filters: [{ name: 'GGUF model', extensions: ['gguf'] }] });
-  if (path) start(path, path.split(/[\\/]/).pop().replace(/\.gguf$/i, ''));
+  if (!path) return;
+  try {
+    const m = await invoke('import_model', { path });
+    start(m.path, m.name);
+  } catch (e) {
+    note(String(e));
+  }
 };
 $('stop').onclick = async () => {
   await invoke('stop_model');
