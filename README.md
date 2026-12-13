@@ -13,6 +13,8 @@ Get the installer for your computer from [Releases](../../releases/latest):
 
 Then open Monk AI, download a model, tap Run, and scan the pairing code from the phone app (Settings > Your computer). Tick "Start Monk AI when this computer starts" to keep it ready.
 
+**Your data here (v0.2.0):** a paired phone keeps its chats, memories, notes, reminders and agents in step with this computer, sealed with a key kept in the computer's secure key store. That copy is also a backup: a new phone that pairs gets everything back. The Chat section talks to the model with your memories and agents, and its chats show up on the phone. Delete synced data removes the copy (a paired phone puts it back at its next sync).
+
 **"Windows protected your PC"?** Click **More info**, then **Run anyway**. The installers are not signed yet. On a Mac, right-click the app and choose **Open**.
 
 ## Build it yourself
