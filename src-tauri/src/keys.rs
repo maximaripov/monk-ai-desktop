@@ -15,7 +15,8 @@ pub enum KeySource {
 }
 
 pub trait Vault: Send + Sync {
-    fn get(&self, name: &str) -> Option<Vec<u8>>;
+    // Ok(None): no key saved yet. Err: the store could not be read (locked, not running), which is not the same.
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, ()>;
     fn set(&self, name: &str, value: &[u8]) -> bool;
 }
 
@@ -23,8 +24,12 @@ pub trait Vault: Send + Sync {
 pub struct OsVault(pub &'static str);
 
 impl Vault for OsVault {
-    fn get(&self, name: &str) -> Option<Vec<u8>> {
-        keyring::Entry::new(self.0, name).ok()?.get_secret().ok()
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, ()> {
+        match keyring::Entry::new(self.0, name).map_err(|_| ())?.get_secret() {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err(()),
+        }
     }
     fn set(&self, name: &str, value: &[u8]) -> bool {
         keyring::Entry::new(self.0, name).and_then(|e| e.set_secret(value)).is_ok()
@@ -57,7 +62,7 @@ fn write_private(path: &Path, key: &Key) -> std::io::Result<()> {
 // Saves a key: the OS store when it works (and any old file is removed), else the file.
 pub fn save(v: &dyn Vault, name: &str, dir: &Path, key: &Key) -> KeySource {
     let file = dir.join(format!("{name}.key"));
-    if v.set(name, key) && v.get(name).as_deref() == Some(&key[..]) {
+    if v.set(name, key) && v.get(name) == Ok(Some(key.to_vec())) {
         let _ = std::fs::remove_file(&file);
         return KeySource::Os;
     }
@@ -66,13 +71,27 @@ pub fn save(v: &dyn Vault, name: &str, dir: &Path, key: &Key) -> KeySource {
 }
 
 pub fn load_or_create(v: &dyn Vault, name: &str, dir: &Path) -> (Key, KeySource) {
-    if let Some(k) = v.get(name).as_deref().and_then(as_key) {
-        return (k, KeySource::Os);
+    let file = dir.join(format!("{name}.key"));
+    let from_file = || std::fs::read(&file).ok().as_deref().and_then(as_key);
+    match v.get(name) {
+        Ok(Some(raw)) if as_key(&raw).is_some() => (as_key(&raw).unwrap(), KeySource::Os),
+        // A key from before (Plan 7a kept pairing.key in the data folder) moves into the OS store.
+        Ok(_) => {
+            let key = from_file().unwrap_or_else(new_key);
+            let source = save(v, name, dir, &key);
+            (key, source)
+        }
+        // The OS store failed to answer: never write over it. Use the file, or a new key kept only in a file; the
+        // OS store's key wins again once it answers (a store that then cannot read its rows starts over).
+        Err(()) => {
+            let key = from_file().unwrap_or_else(|| {
+                let k = new_key();
+                let _ = write_private(&file, &k);
+                k
+            });
+            (key, KeySource::File)
+        }
     }
-    // A key from before (Plan 7a kept pairing.key in the data folder) moves into the OS store.
-    let key = std::fs::read(dir.join(format!("{name}.key"))).ok().as_deref().and_then(as_key).unwrap_or_else(new_key);
-    let source = save(v, name, dir, &key);
-    (key, source)
 }
 
 #[cfg(test)]
@@ -84,8 +103,8 @@ mod tests {
     #[derive(Default)]
     struct Mem(Mutex<HashMap<String, Vec<u8>>>, bool);
     impl Vault for Mem {
-        fn get(&self, n: &str) -> Option<Vec<u8>> {
-            self.0.lock().unwrap().get(n).cloned()
+        fn get(&self, n: &str) -> Result<Option<Vec<u8>>, ()> {
+            Ok(self.0.lock().unwrap().get(n).cloned())
         }
         fn set(&self, n: &str, v: &[u8]) -> bool {
             if self.1 {
@@ -93,6 +112,16 @@ mod tests {
             }
             self.0.lock().unwrap().insert(n.into(), v.to_vec());
             true
+        }
+    }
+
+    struct Broken(Mem);
+    impl Vault for Broken {
+        fn get(&self, _: &str) -> Result<Option<Vec<u8>>, ()> {
+            Err(())
+        }
+        fn set(&self, n: &str, v: &[u8]) -> bool {
+            self.0.set(n, v)
         }
     }
 
@@ -125,5 +154,17 @@ mod tests {
         let (a, s) = load_or_create(&v, "storage", &d);
         assert_eq!(s, KeySource::File);
         assert_eq!(load_or_create(&v, "storage", &d), (a, KeySource::File));
+    }
+
+    // Final review #3: a keychain that errors (locked, not up yet) must not get new keys written over the real ones.
+    #[test]
+    fn a_failing_os_store_is_not_overwritten() {
+        let d = tmp();
+        let v = Mem(Mutex::default(), false);
+        v.0.lock().unwrap().insert("pairing".into(), vec![7u8; 32]);
+        let broken = Broken(v);
+        let (_, s) = load_or_create(&broken, "pairing", &d);
+        assert_eq!(s, KeySource::File);
+        assert_eq!(broken.0.0.lock().unwrap().get("pairing").unwrap(), &vec![7u8; 32]);
     }
 }

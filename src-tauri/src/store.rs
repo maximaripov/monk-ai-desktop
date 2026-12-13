@@ -40,11 +40,22 @@ impl Store {
             "CREATE TABLE IF NOT EXISTS records (tbl TEXT NOT NULL, id TEXT NOT NULL, updated_at INTEGER NOT NULL,
                deleted INTEGER NOT NULL, change_no INTEGER NOT NULL, sealed TEXT NOT NULL, PRIMARY KEY (tbl, id));
              CREATE INDEX IF NOT EXISTS records_by_change ON records (change_no);
-             CREATE TABLE IF NOT EXISTS meta (store_id TEXT NOT NULL, last INTEGER NOT NULL);",
+             CREATE TABLE IF NOT EXISTS meta (store_id TEXT NOT NULL, last INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS keycheck (sealed TEXT NOT NULL);",
         )?;
         let s = Store { conn, key };
         if s.conn.query_row("SELECT count(*) FROM meta", [], |r| r.get::<_, i64>(0))? == 0 {
             s.conn.execute("INSERT INTO meta (store_id, last) VALUES (?1, 0)", params![new_store_id()])?;
+        }
+        // A sealed check value says whether this storage key can read the rows. If it cannot (the key was lost or
+        // replaced), the copy starts over under a new store id, so the paired phone sends everything again.
+        let check: Option<String> = s.conn.query_row("SELECT sealed FROM keycheck", [], |r| r.get(0)).optional()?;
+        if check.as_deref().and_then(|c| crypto::open(&s.key, c)).is_none() {
+            if check.is_some() {
+                s.wipe()?;
+            }
+            s.conn.execute("DELETE FROM keycheck", [])?;
+            s.conn.execute("INSERT INTO keycheck (sealed) VALUES (?1)", params![crypto::seal(&s.key, b"monk")])?;
         }
         Ok(s)
     }
@@ -117,8 +128,11 @@ impl Store {
 
     // Deletes the copy. Change numbers keep counting up, and the store gets a new id.
     pub fn wipe(&self) -> rusqlite::Result<()> {
-        self.conn.execute("DELETE FROM records", [])?;
-        self.conn.execute("UPDATE meta SET store_id = ?1", params![new_store_id()])?;
+        // One transaction: an empty copy under the old store id would never be refilled.
+        self.conn.execute_batch("BEGIN")?;
+        let done = self.conn.execute("DELETE FROM records", []).and_then(|_| self.conn.execute("UPDATE meta SET store_id = ?1", params![new_store_id()]));
+        self.conn.execute_batch(if done.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        done?;
         self.conn.execute_batch("VACUUM")?;
         Ok(())
     }
@@ -190,5 +204,22 @@ mod tests {
         s.push(&[note("n", 1, "secret plans", 0)]).unwrap();
         let raw: String = s.conn.query_row("SELECT sealed FROM records", [], |r| r.get(0)).unwrap();
         assert!(!raw.contains("secret"));
+    }
+
+    // Final review #3: a store opened with a different storage key cannot read its rows, so it starts over with a new
+    // store id, and the paired phone sends everything again.
+    #[test]
+    fn a_store_opened_with_another_key_starts_over() {
+        let p = std::env::temp_dir().join(format!("monk-store-{}.db", new_store_id()));
+        let id = {
+            let mut s = Store::open(&p, [3u8; 32]).unwrap();
+            s.push(&[note("n", 1, "t", 0)]).unwrap();
+            s.store_id()
+        };
+        let s = Store::open(&p, [4u8; 32]).unwrap();
+        assert_ne!(s.store_id(), id);
+        assert!(s.list("notes").is_empty());
+        let again = Store::open(&p, [4u8; 32]).unwrap().store_id();
+        assert_eq!(again, s.store_id());
     }
 }
