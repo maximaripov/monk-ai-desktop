@@ -78,6 +78,13 @@ pub fn build_prompt(memories: &[Record], agent: Option<&Record>, history: &[Reco
     out
 }
 
+// A message made here comes after every message already in the chat, even when this computer's clock is behind the
+// phone's: the phone's rewind removes messages from a time on, so order must follow the chat (sync review, 2026-12-12).
+pub fn next_created_at(now: i64, history: &[crate::store::Record]) -> i64 {
+    let last = history.iter().filter_map(|r| r.data["created_at"].as_i64()).max().unwrap_or(i64::MIN);
+    now.max(last.saturating_add(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +135,13 @@ mod tests {
         let (head, tail) = id.split_once('-').unwrap();
         assert_eq!(i64::from_str_radix(head, 36).unwrap(), 1_797_000_000_000);
         assert_eq!(tail.len(), 8);
+    }
+
+    #[test]
+    fn a_new_message_comes_after_the_chat_even_with_a_slow_clock() {
+        let m = |at: i64| crate::store::Record { table: "messages".into(), id: format!("m{at}"), updated_at: at, deleted: 0, data: serde_json::json!({ "created_at": at }) };
+        assert_eq!(next_created_at(1_000, &[m(5_000), m(4_000)]), 5_001);
+        assert_eq!(next_created_at(9_000, &[m(5_000)]), 9_000);
+        assert_eq!(next_created_at(9_000, &[]), 9_000);
     }
 }

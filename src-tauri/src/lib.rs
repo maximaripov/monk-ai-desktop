@@ -179,7 +179,7 @@ fn messages_of(st: &store::Store, conversation_id: &str) -> Vec<store::Record> {
 
 #[tauri::command]
 fn chat_list(shared: tauri::State<'_, Arc<Shared>>) -> Vec<Value> {
-    let st = shared.store.lock().unwrap();
+    let Ok(st) = shared.store.lock() else { return vec![] };
     let mut c = st.list("conversations");
     c.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
     c.iter().map(|r| json!({ "id": r.id, "title": r.data["title"].as_str().unwrap_or("Chat") })).collect()
@@ -187,7 +187,7 @@ fn chat_list(shared: tauri::State<'_, Arc<Shared>>) -> Vec<Value> {
 
 #[tauri::command]
 fn chat_open(shared: tauri::State<'_, Arc<Shared>>, id: String) -> Vec<Value> {
-    let st = shared.store.lock().unwrap();
+    let Ok(st) = shared.store.lock() else { return vec![] };
     messages_of(&st, &id).iter().map(|r| json!({ "role": r.data["role"], "content": r.data["content"] })).collect()
 }
 
@@ -195,15 +195,19 @@ fn put(shared: &Shared, r: store::Record) -> Result<(), String> {
     shared.store.lock().map_err(|_| "The synced data is not available.".to_string())?.push(&[r]).map(|_| ()).map_err(|e| e.to_string())
 }
 
-fn message(conversation_id: &str, role: &str, content: &str) -> store::Record {
-    let at = now_ms();
+fn message(shared: &Shared, conversation_id: &str, role: &str, content: &str) -> Result<store::Record, String> {
+    let at = {
+        let st = shared.store.lock().map_err(|_| "The synced data is not available.".to_string())?;
+        chat::next_created_at(now_ms(), &messages_of(&st, conversation_id))
+    };
+    Ok(
     store::Record {
         table: "messages".into(),
         id: chat::new_id(at),
         updated_at: at,
         deleted: 0,
         data: json!({ "conversation_id": conversation_id, "role": role, "content": content, "created_at": at }),
-    }
+    })
 }
 
 #[tauri::command]
@@ -222,7 +226,7 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
             id
         }
     };
-    put(&shared, message(&id, "user", &text))?;
+    put(&shared, message(&shared, &id, "user", &text)?)?;
     let prompt = {
         let st = shared.store.lock().map_err(|_| "The synced data is not available.")?;
         let agent = st.get("conversations", &id).and_then(|c| c.data["assistant_id"].as_str().and_then(|a| st.get("assistants", a)));
@@ -242,7 +246,7 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
             reply = l["content"].as_str().unwrap_or("").to_string();
         }
     }
-    put(&shared, message(&id, "assistant", reply.trim()))?;
+    put(&shared, message(&shared, &id, "assistant", reply.trim())?)?;
     Ok(id)
 }
 
