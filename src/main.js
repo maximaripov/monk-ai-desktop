@@ -49,6 +49,8 @@ async function refresh() {
       rm.textContent = 'Remove';
       rm.onclick = async () => {
         await invoke('remove_import', { path: m.path });
+        // A removed model no longer starts by itself at the next launch.
+        if (JSON.parse(localStorage.getItem(LAST) ?? 'null')?.path === m.path) localStorage.removeItem(LAST);
         refresh();
       };
       btns.append(go, rm);

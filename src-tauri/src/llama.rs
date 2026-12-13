@@ -25,6 +25,10 @@ fn free_port() -> std::io::Result<u16> {
 }
 
 pub async fn start(binary: &Path, model: &Path) -> Result<Server, String> {
+    // An imported model's file may have moved since it was remembered.
+    if !model.exists() {
+        return Err("Model file not found.".into());
+    }
     let port = free_port().map_err(|e| e.to_string())?;
     let api_key: String = {
         use rand::RngCore;
@@ -45,12 +49,16 @@ pub async fn start(binary: &Path, model: &Path) -> Result<Server, String> {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let child = cmd.spawn().map_err(|e| format!("llama-server could not start: {e}"))?;
-    let server = Server { child, port, api_key };
+    let mut server = Server { child, port, api_key };
     let health = format!("http://127.0.0.1:{port}/health");
     let started = Instant::now();
     let client = reqwest::Client::new();
     // Loading a big model can take a while; give up after two minutes.
     while started.elapsed() < Duration::from_secs(120) {
+        // A file llama-server cannot read makes it exit: stop waiting then.
+        if matches!(server.child.try_wait(), Ok(Some(_))) {
+            return Err("This model could not be loaded. The file may be damaged or not supported.".into());
+        }
         if let Ok(r) = client.get(&health).send().await {
             if r.status().is_success() {
                 return Ok(server);
@@ -63,4 +71,16 @@ pub async fn start(binary: &Path, model: &Path) -> Result<Server, String> {
 
 pub fn binary_in(resource_dir: &Path) -> PathBuf {
     resource_dir.join("llama").join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" })
+}
+
+#[cfg(test)]
+mod missing_file_tests {
+    // Review of model import: a remembered model whose file is gone must fail at once, not after two minutes.
+    #[tokio::test]
+    async fn a_missing_model_file_fails_at_once() {
+        let t = std::time::Instant::now();
+        let r = super::start(std::path::Path::new("llama-server-not-here"), std::path::Path::new("gone.gguf")).await;
+        assert_eq!(r.err().as_deref(), Some("Model file not found."));
+        assert!(t.elapsed().as_secs() < 2);
+    }
 }
