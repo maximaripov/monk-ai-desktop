@@ -7,6 +7,7 @@ mod llama;
 mod store;
 mod imported;
 mod chat;
+mod tasks;
 
 use std::path::PathBuf;
 use std::sync::Arc;
