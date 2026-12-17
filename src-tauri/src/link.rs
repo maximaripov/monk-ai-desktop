@@ -96,9 +96,9 @@ async fn handle(State(shared): State<Arc<Shared>>, body: String) -> Response {
             });
         }
         Some("task") => {
-            let (job, text) = (req["body"]["job"].as_str().unwrap_or("").to_string(), req["body"]["text"].as_str().unwrap_or("").to_string());
+            let (body, data_dir) = (req["body"].clone(), shared.data_dir.clone());
             tokio::spawn(async move {
-                let out = tokio::task::spawn_blocking(move || crate::tasks::run(&job, &text, &crate::tasks::roots())).await.unwrap_or_default();
+                let out = tokio::task::spawn_blocking(move || crate::tasks::dispatch(&body, &data_dir)).await.unwrap_or_default();
                 let _ = tx.send(out).await;
             });
         }

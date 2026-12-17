@@ -102,6 +102,207 @@ pub fn run(job: &str, text: &str, roots: &[PathBuf]) -> Value {
     }
 }
 
+// Every phone task arrives here. Vault and command jobs only ever run after the user approved the card on the phone.
+pub fn dispatch(body: &Value, data_dir: &Path) -> Value {
+    let job = body["job"].as_str().unwrap_or("");
+    let text = body["text"].as_str().unwrap_or("");
+    match job {
+        j if j.starts_with("vault.") => vault(j, body["note"].as_str().unwrap_or(""), text, vault_path(data_dir).as_deref()),
+        "shell" => shell(text),
+        _ => run(job, text, &roots()),
+    }
+}
+
+// Obsidian vault (owner, 2026-12-17): one folder the user picks in this app. Only .md notes inside it, never in
+// hidden folders (.obsidian, .trash). Writes only add to the end of a note or make a new note: nothing is deleted.
+pub const VAULT_FILE: &str = "vault.txt";
+const NOTE_MAX: usize = 4000;
+const SCAN_MAX: u64 = 200 * 1024;
+
+pub fn vault_path(data_dir: &Path) -> Option<PathBuf> {
+    let p = PathBuf::from(std::fs::read_to_string(data_dir.join(VAULT_FILE)).ok()?.trim());
+    p.is_dir().then_some(p)
+}
+
+fn notes(vault: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let mut stack = vec![(vault.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Ok(ft) = e.file_type() else { continue };
+            if hidden(&name) || out.len() >= MAX_SEEN {
+                continue;
+            }
+            if ft.is_dir() && depth < MAX_DEPTH * 2 {
+                stack.push((e.path(), depth + 1));
+            } else if ft.is_file() && name.to_lowercase().ends_with(".md") {
+                out.push(e.path());
+            }
+        }
+    }
+    out
+}
+
+fn stem(p: &Path) -> String {
+    p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+fn rel(vault: &Path, p: &Path) -> String {
+    p.strip_prefix(vault).unwrap_or(p).with_extension("").to_string_lossy().replace('\\', "/")
+}
+
+fn words(q: &str) -> Vec<String> {
+    q.to_lowercase().split_whitespace().map(String::from).collect()
+}
+
+// The note named `name`: the exact name first, else the shortest name holding every word.
+fn best_note(vault: &Path, name: &str) -> Option<PathBuf> {
+    let want = name.trim().trim_end_matches(".md").to_lowercase();
+    let want = want.rsplit('/').next().unwrap_or(&want).to_string();
+    let all = notes(vault);
+    if let Some(p) = all.iter().find(|p| stem(p) == want) {
+        return Some(p.clone());
+    }
+    let w = words(&want);
+    if w.is_empty() {
+        return None;
+    }
+    all.into_iter().filter(|p| w.iter().all(|x| stem(p).contains(x))).min_by_key(|p| stem(p).len())
+}
+
+fn safe_name(name: &str) -> String {
+    let n: String = name.trim().trim_end_matches(".md").chars().filter(|c| !"\\/:*?\"<>|".contains(*c) && !c.is_control()).take(80).collect();
+    n.trim().trim_start_matches('.').trim().to_string()
+}
+
+pub fn vault(job: &str, note: &str, text: &str, vault: Option<&Path>) -> Value {
+    let Some(v) = vault else {
+        return json!({ "error": "Choose your Obsidian vault folder in Monk AI on your computer first." });
+    };
+    let inside = |p: &Path| allowed(p, &[v.to_path_buf()]);
+    match job {
+        "vault.find" => {
+            let w = words(&format!("{note} {text}"));
+            if w.is_empty() {
+                return json!({ "found": [] });
+            }
+            let mut hits: Vec<(SystemTime, PathBuf)> = notes(v)
+                .into_iter()
+                .filter(|p| {
+                    let n = stem(p);
+                    w.iter().all(|x| n.contains(x))
+                        || (p.metadata().map(|m| m.len() <= SCAN_MAX).unwrap_or(false)
+                            && std::fs::read_to_string(p).map(|t| {
+                                let t = t.to_lowercase();
+                                w.iter().all(|x| t.contains(x))
+                            }).unwrap_or(false))
+                })
+                .map(|p| (p.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH), p))
+                .collect();
+            hits.sort_by(|a, b| b.0.cmp(&a.0));
+            json!({ "found": hits.iter().take(10).map(|(_, p)| rel(v, p)).collect::<Vec<_>>() })
+        }
+        "vault.read" => match best_note(v, note).filter(|p| inside(p)) {
+            Some(p) => match std::fs::read_to_string(&p) {
+                Ok(t) => json!({ "note": rel(v, &p), "text": t.chars().take(NOTE_MAX).collect::<String>() }),
+                Err(_) => json!({ "error": "The computer could not read that note." }),
+            },
+            None => json!({ "error": format!("No note named like \"{note}\" in your vault.") }),
+        },
+        "vault.append" => {
+            if text.trim().is_empty() {
+                return json!({ "error": "Nothing to add." });
+            }
+            let (path, created) = match best_note(v, note).filter(|p| inside(p)) {
+                Some(p) => (p, false),
+                None => {
+                    let n = safe_name(note);
+                    if n.is_empty() {
+                        return json!({ "error": "The note needs a name." });
+                    }
+                    (v.join(format!("{n}.md")), true)
+                }
+            };
+            let before = std::fs::read_to_string(&path).unwrap_or_default();
+            let sep = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
+            let res = std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| {
+                use std::io::Write;
+                write!(f, "{sep}{}\n", text.trim_end())
+            });
+            match res {
+                Ok(()) => json!({ "appended": rel(v, &path), "created": created }),
+                Err(_) => json!({ "error": "The computer could not write that note." }),
+            }
+        }
+        _ => json!({ "error": "Unknown vault task." }),
+    }
+}
+
+// Commands (owner, 2026-12-17: the computer may run commands). The phone shows the exact command on an approve
+// card and sends it only after Approve. PowerShell on Windows, sh elsewhere; 60 s at most, the last 4000 characters back.
+const SHELL_SECS: u64 = 60;
+const OUTPUT_MAX: usize = 4000;
+
+pub fn shell(cmd: &str) -> Value {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    if cmd.trim().is_empty() {
+        return json!({ "error": "No command." });
+    }
+    #[cfg(windows)]
+    let mut c = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-NonInteractive", "-Command", cmd]).creation_flags(0x0800_0000);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut c = {
+        let mut c = Command::new("sh");
+        c.args(["-c", cmd]);
+        c
+    };
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        c.current_dir(home);
+    }
+    let Ok(mut child) = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
+        return json!({ "error": "The computer could not start that command." });
+    };
+    let pipe = |r: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut b);
+            }
+            b
+        })
+    };
+    let out = pipe(child.stdout.take().map(|x| Box::new(x) as Box<dyn Read + Send>));
+    let err = pipe(child.stderr.take().map(|x| Box::new(x) as Box<dyn Read + Send>));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(SHELL_SECS);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let mut text = String::from_utf8_lossy(&out.join().unwrap_or_default()).to_string();
+    text.push_str(&String::from_utf8_lossy(&err.join().unwrap_or_default()));
+    let n = text.chars().count();
+    let tail: String = text.chars().skip(n.saturating_sub(OUTPUT_MAX)).collect();
+    match status {
+        Some(s) => json!({ "output": tail.trim_end(), "code": s.code() }),
+        None => json!({ "error": format!("Stopped after {SHELL_SECS} s."), "output": tail.trim_end() }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +348,35 @@ mod tests {
         assert_eq!(v["data"], "cGRm");
         assert!(run("open", "nothing like this", &roots)["error"].is_string());
         std::fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn vault_finds_reads_and_appends_only_inside_the_vault() {
+        let base = std::env::temp_dir().join(format!("monk-vault-{}", std::process::id()));
+        let v = base.join("Vault");
+        std::fs::create_dir_all(v.join("Ideas")).unwrap();
+        std::fs::create_dir_all(v.join(".obsidian")).unwrap();
+        std::fs::write(v.join("Ideas").join("Monk AI plan.md"), "Phase 2: projects").unwrap();
+        std::fs::write(v.join(".obsidian").join("plan secret.md"), "x").unwrap();
+        let found = vault("vault.find", "plan", "", Some(&v));
+        assert_eq!(found["found"], json!(["Ideas/Monk AI plan"]));
+        assert_eq!(vault("vault.find", "", "projects", Some(&v))["found"], json!(["Ideas/Monk AI plan"]));
+        assert_eq!(vault("vault.read", "monk ai plan", "", Some(&v))["text"], "Phase 2: projects");
+        let a = vault("vault.append", "Monk AI plan", "- add vault", Some(&v));
+        assert_eq!(a["created"], false);
+        assert_eq!(std::fs::read_to_string(v.join("Ideas").join("Monk AI plan.md")).unwrap(), "Phase 2: projects\n- add vault\n");
+        let n = vault("vault.append", "../Groceries", "milk", Some(&v));
+        assert_eq!(n["appended"], "Groceries");
+        assert!(v.join("Groceries.md").exists() && !base.join("Groceries.md").exists());
+        assert!(vault("vault.read", "x", "", None)["error"].is_string());
+        std::fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn shell_runs_and_returns_output() {
+        let v = shell("echo monk");
+        assert_eq!(v["code"], 0);
+        assert!(v["output"].as_str().unwrap().contains("monk"));
+        assert!(shell("  ")["error"].is_string());
     }
 }

@@ -186,6 +186,26 @@ $('wipe').onclick = async () => {
   await loadChats();
 };
 
+async function showVault() {
+  const v = await invoke('vault_folder');
+  $('vault-path').textContent = v ?? 'No folder chosen.';
+  $('vault-clear').classList.toggle('hidden', !v);
+}
+$('vault-pick').onclick = async () => {
+  const path = await open({ directory: true, multiple: false });
+  if (!path) return;
+  try {
+    await invoke('set_vault', { path });
+  } catch (err) {
+    note(String(err));
+  }
+  showVault();
+};
+$('vault-clear').onclick = async () => {
+  await invoke('set_vault', { path: null });
+  showVault();
+};
+
 $('autostart').onchange = async (e) => {
   try {
     await invoke('set_autostart', { on: e.target.checked });
@@ -197,6 +217,7 @@ $('autostart').onchange = async (e) => {
 
 (async () => {
   loadChats();
+  showVault();
   $('autostart').checked = await invoke('autostart');
   const s = await invoke('status');
   const last = JSON.parse(localStorage.getItem(LAST) ?? 'null');

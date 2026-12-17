@@ -272,6 +272,22 @@ fn set_autostart(app: tauri::AppHandle, on: bool) -> Result<(), String> {
     if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())
 }
 
+// The Obsidian vault folder the phone may read and add to (owner, 2026-12-17).
+#[tauri::command]
+fn vault_folder(shared: tauri::State<'_, Arc<Shared>>) -> Option<String> {
+    tasks::vault_path(&shared.data_dir).map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+fn set_vault(shared: tauri::State<'_, Arc<Shared>>, path: Option<String>) -> Result<(), String> {
+    let file = shared.data_dir.join(tasks::VAULT_FILE);
+    match path {
+        None => std::fs::remove_file(file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(|e| e.to_string()),
+        Some(p) if std::path::Path::new(&p).is_dir() => std::fs::write(file, p).map_err(|e| e.to_string()),
+        Some(_) => Err("That folder does not exist.".into()),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -321,7 +337,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import])
+        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.
