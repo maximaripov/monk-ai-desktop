@@ -279,6 +279,17 @@ fn vault_folder(shared: tauri::State<'_, Arc<Shared>>) -> Option<String> {
 }
 
 #[tauri::command]
+fn commands_on(shared: tauri::State<'_, Arc<Shared>>) -> bool {
+    tasks::commands_allowed(&shared.data_dir)
+}
+
+#[tauri::command]
+fn set_commands(shared: tauri::State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
+    let f = shared.data_dir.join(tasks::COMMANDS_FILE);
+    if on { std::fs::write(f, b"1") } else { std::fs::remove_file(f).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) }.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn set_vault(shared: tauri::State<'_, Arc<Shared>>, path: Option<String>) -> Result<(), String> {
     let file = shared.data_dir.join(tasks::VAULT_FILE);
     match path {
@@ -337,7 +348,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault])
+        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.

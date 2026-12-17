@@ -206,6 +206,15 @@ $('vault-clear').onclick = async () => {
   showVault();
 };
 
+$('commands').onchange = async (e) => {
+  try {
+    await invoke('set_commands', { on: e.target.checked });
+  } catch (err) {
+    note(String(err));
+  }
+  e.target.checked = await invoke('commands_on');
+};
+
 $('autostart').onchange = async (e) => {
   try {
     await invoke('set_autostart', { on: e.target.checked });
@@ -218,6 +227,7 @@ $('autostart').onchange = async (e) => {
 (async () => {
   loadChats();
   showVault();
+  $('commands').checked = await invoke('commands_on');
   $('autostart').checked = await invoke('autostart');
   const s = await invoke('status');
   const last = JSON.parse(localStorage.getItem(LAST) ?? 'null');

@@ -108,7 +108,8 @@ pub fn dispatch(body: &Value, data_dir: &Path) -> Value {
     let text = body["text"].as_str().unwrap_or("");
     match job {
         j if j.starts_with("vault.") => vault(j, body["note"].as_str().unwrap_or(""), text, vault_path(data_dir).as_deref()),
-        "shell" => shell(text),
+        "shell" if commands_allowed(data_dir) => shell(text),
+        "shell" => json!({ "error": "Commands are off. Turn on \"Allow commands from my phone\" in Monk AI on your computer." }),
         _ => run(job, text, &roots()),
     }
 }
@@ -116,6 +117,11 @@ pub fn dispatch(body: &Value, data_dir: &Path) -> Value {
 // Obsidian vault (owner, 2026-12-17): one folder the user picks in this app. Only .md notes inside it, never in
 // hidden folders (.obsidian, .trash). Writes only add to the end of a note or make a new note: nothing is deleted.
 pub const VAULT_FILE: &str = "vault.txt";
+// Commands stay off until the user ticks the box in this app: a phone with the pairing key alone cannot run them.
+pub const COMMANDS_FILE: &str = "commands-on";
+pub fn commands_allowed(data_dir: &Path) -> bool {
+    data_dir.join(COMMANDS_FILE).exists()
+}
 const NOTE_MAX: usize = 4000;
 const SCAN_MAX: u64 = 200 * 1024;
 
@@ -378,5 +384,12 @@ mod tests {
         assert_eq!(v["code"], 0);
         assert!(v["output"].as_str().unwrap().contains("monk"));
         assert!(shell("  ")["error"].is_string());
+        let dir = std::env::temp_dir().join(format!("monk-cmd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let body = json!({ "job": "shell", "text": "echo hi" });
+        assert!(dispatch(&body, &dir)["error"].as_str().unwrap().contains("Commands are off"));
+        std::fs::write(dir.join(COMMANDS_FILE), b"1").unwrap();
+        assert_eq!(dispatch(&body, &dir)["code"], 0);
+        std::fs::remove_dir_all(dir).ok();
     }
 }
