@@ -43,6 +43,8 @@ const MODELS: &[(&str, &str, &str)] = &[
     ("qwen3-8b-q4", "Qwen3 8B", "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf"),
     ("llama-3.1-8b-q4", "Llama 3.1 8B", "https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/bf5b95e96dac0462e2a09145ec66cae9a3f12067/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"),
     ("qwen3-4b-q4", "Qwen3 4B", "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf"),
+    ("ministral-3-8b-q4", "Ministral 3 8B", "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF/resolve/0102285ad796bd99af90f58de616092e5630e970/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf"),
+    ("bonsai-2-9b-q2", "Bonsai 2 9B (ternary)", "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/82265ccc78ddaac4700286a35e9badcc32376dd9/Ternary-Bonsai-2-9B-Q2_0.gguf"),
 ];
 
 fn models_dir(s: &Shared) -> PathBuf {
