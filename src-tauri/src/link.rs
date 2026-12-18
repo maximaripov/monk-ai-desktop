@@ -161,6 +161,19 @@ fn to_openai(b: &Value) -> Value {
             out[k] = b[k].clone();
         }
     }
+    // The phone's repeat guard (DRY). llama-server refuses -1 ("whole context") and reads 0 as off, so -1 becomes a
+    // window longer than any context (audit 2026-12-17: computer replies had no repeat guard).
+    for k in ["dry_multiplier", "dry_base"] {
+        if let Some(v) = b[k].as_f64() {
+            out[k] = json!(v.clamp(0.0, 10.0));
+        }
+    }
+    if let Some(v) = b["dry_allowed_length"].as_i64() {
+        out["dry_allowed_length"] = json!(v.clamp(0, 64));
+    }
+    if let Some(v) = b["dry_penalty_last_n"].as_i64() {
+        out["dry_penalty_last_n"] = json!(if v < 0 { 131_072 } else { v });
+    }
     out["max_tokens"] = json!(b["n_predict"].as_u64().unwrap_or(1024).min(4096));
     out["chat_template_kwargs"] = json!({ "enable_thinking": b["enable_thinking"].as_bool().unwrap_or(false) });
     // JSON output: a thinking model's <think> breaks the grammar, so have llama-server take the thought out first.
@@ -313,6 +326,9 @@ mod tests {
         let b = json!({ "messages": [], "n_predict": 99999, "enable_thinking": true, "slot_id": 3, "model": "/etc/passwd" });
         let o = to_openai(&b);
         assert_eq!(o["max_tokens"], 4096);
+        let d = to_openai(&json!({ "messages": [], "dry_multiplier": 0.8, "dry_penalty_last_n": -1 }));
+        assert_eq!(d["dry_multiplier"], 0.8);
+        assert_eq!(d["dry_penalty_last_n"], 131_072);
         assert_eq!(o["chat_template_kwargs"]["enable_thinking"], true);
         assert!(o["slot_id"].is_null() && o["model"].is_null());
         assert!(o["reasoning_format"].is_null());
