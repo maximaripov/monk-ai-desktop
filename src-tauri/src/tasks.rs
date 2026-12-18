@@ -190,25 +190,22 @@ pub fn vault(job: &str, note: &str, text: &str, vault: Option<&Path>) -> Value {
     let inside = |p: &Path| allowed(p, &[v.to_path_buf()]);
     match job {
         "vault.find" => {
-            let w = words(&format!("{note} {text}"));
+            // Ranked: a word in the note's name counts 3, in its text 1; words under 3 letters are skipped.
+            let w: Vec<String> = words(&format!("{note} {text}")).into_iter().filter(|x| x.chars().count() >= 3).collect();
             if w.is_empty() {
                 return json!({ "found": [] });
             }
-            let mut hits: Vec<(SystemTime, PathBuf)> = notes(v)
+            let mut hits: Vec<(usize, SystemTime, PathBuf)> = notes(v)
                 .into_iter()
-                .filter(|p| {
-                    let n = stem(p);
-                    w.iter().all(|x| n.contains(x))
-                        || (p.metadata().map(|m| m.len() <= SCAN_MAX).unwrap_or(false)
-                            && std::fs::read_to_string(p).map(|t| {
-                                let t = t.to_lowercase();
-                                w.iter().all(|x| t.contains(x))
-                            }).unwrap_or(false))
+                .filter_map(|p| {
+                    let n = stem(&p);
+                    let body = if p.metadata().map(|m| m.len() <= SCAN_MAX).unwrap_or(false) { std::fs::read_to_string(&p).unwrap_or_default().to_lowercase() } else { String::new() };
+                    let score: usize = w.iter().map(|x| if n.contains(x.as_str()) { 3 } else if body.contains(x.as_str()) { 1 } else { 0 }).sum();
+                    (score > 0).then(|| (score, p.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH), p))
                 })
-                .map(|p| (p.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH), p))
                 .collect();
-            hits.sort_by(|a, b| b.0.cmp(&a.0));
-            json!({ "found": hits.iter().take(10).map(|(_, p)| rel(v, p)).collect::<Vec<_>>() })
+            hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+            json!({ "found": hits.iter().take(10).map(|(_, _, p)| rel(v, p)).collect::<Vec<_>>() })
         }
         "vault.read" => match best_note(v, note).filter(|p| inside(p)) {
             Some(p) => match std::fs::read_to_string(&p) {

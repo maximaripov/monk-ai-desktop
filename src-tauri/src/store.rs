@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::crypto::{self, Key};
 
-pub const TABLES: [&str; 7] = ["assistants", "conversations", "messages", "memories", "notes", "reminders", "events"];
+pub const TABLES: [&str; 8] = ["assistants", "projects", "conversations", "messages", "memories", "notes", "reminders", "events"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Record {
