@@ -363,7 +363,7 @@ fn web_set(shared: tauri::State<'_, Arc<Shared>>, provider: String, key: String)
         return Err("Paste your key first.".into());
     }
     if !keys::Vault::set(&shared.vault, "web-search", key.as_bytes()) {
-        return Err("Windows would not save the key.".into());
+        return Err("This computer would not save the key.".into());
     }
     std::fs::write(shared.data_dir.join("web.json"), json!({ "provider": provider }).to_string()).map_err(|e| e.to_string())
 }

@@ -48,5 +48,12 @@ for (const dir of target.startsWith('win') ? ['bin'] : ['bin', 'lib']) {
     if (statSync(p).isFile() && (PROGRAMS.test(f) || LIBRARY.test(f))) copyFileSync(p, join(out, dir, f));
   }
 }
+// Their licences travel with them. v2.0.4 builds no espeak-ng (checked in its CMake files, 2026-12-19).
+writeFileSync(
+  join(out, 'NOTICE.txt'),
+  `sherpa-onnx ${TAG} (Apache License 2.0), https://github.com/k2-fsa/sherpa-onnx/tree/${TAG}\n` +
+    'ONNX Runtime (MIT License), https://github.com/microsoft/onnxruntime\n' +
+    'Full licence texts: https://www.apache.org/licenses/LICENSE-2.0 and https://opensource.org/license/mit\n',
+);
 rmSync(tmp, { recursive: true, force: true });
 console.log(`sherpa-onnx ${TAG} ${target} ready in ${out}`);
