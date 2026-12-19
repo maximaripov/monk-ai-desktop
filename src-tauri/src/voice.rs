@@ -156,3 +156,43 @@ mod tests {
         assert!(!ready(Path::new("nowhere"), "speech"));
     }
 }
+
+// The whole voice path with the real programs and models: Monk says a sentence, Whisper hears it.
+// Run: cargo test voice_round_trip -- --ignored --nocapture (downloads about 305 MB once into target/voice-test).
+#[cfg(test)]
+mod round_trip {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn voice_round_trip() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let data = root.join("target").join("voice-test");
+        tauri::async_runtime::block_on(async {
+            for kind in ["speech", "voice"] {
+                let d = dir(&data, kind);
+                std::fs::create_dir_all(&d).unwrap();
+                for m in files(kind) {
+                    let p = d.join(m.name);
+                    if std::fs::metadata(&p).map(|x| x.len() == m.bytes).unwrap_or(false) {
+                        continue;
+                    }
+                    let b = reqwest::get(m.url).await.unwrap().bytes().await.unwrap();
+                    assert_eq!(b.len() as u64, m.bytes, "{}", m.name);
+                    std::fs::write(&p, &b).unwrap();
+                }
+                assert!(ready(&data, kind));
+            }
+            let wav = data.join("said.wav");
+            let _ = std::fs::remove_file(&wav);
+            let t = std::time::Instant::now();
+            run(&program(root, "sherpa-onnx-offline-tts"), &voice_args(&dir(&data, "voice"), &wav, "The weather in Paris is sunny today.")).await.unwrap();
+            println!("spoke in {:?}, {} bytes", t.elapsed(), std::fs::metadata(&wav).unwrap().len());
+            let t = std::time::Instant::now();
+            let out = run(&program(root, "sherpa-onnx-offline"), &speech_args(&dir(&data, "speech"), &wav, "en")).await.unwrap();
+            let said = heard(&out).to_lowercase();
+            println!("heard in {:?}: {said}", t.elapsed());
+            assert!(said.contains("weather") && said.contains("paris"), "{said}");
+        });
+    }
+}
