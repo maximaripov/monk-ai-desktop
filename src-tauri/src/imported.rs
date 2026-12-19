@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 pub struct Imported {
     pub name: String,
     pub path: String,
+    // Read from the file once, at import: a cloud-only file is not pulled down again on each refresh.
+    #[serde(default)]
+    pub about: String,
 }
 
 fn list_file(dir: &Path) -> PathBuf {
@@ -35,7 +38,7 @@ pub fn add(dir: &Path, path: &Path) -> Result<Imported, String> {
         return Err("That file is not a GGUF model.".into());
     }
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Imported model".into());
-    let item = Imported { name, path: path.to_string_lossy().into_owned() };
+    let item = Imported { name, path: path.to_string_lossy().into_owned(), about: about(path) };
     let mut list = load(dir);
     list.retain(|i| i.path != item.path);
     list.push(item.clone());
