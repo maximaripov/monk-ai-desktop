@@ -90,7 +90,7 @@ async fn status(shared: tauri::State<'_, Arc<Shared>>) -> Result<Value, String> 
         "qr": qr_svg(&code),
         "linkError": *shared.link_error.lock().await,
         "keyFile": shared.key_source == keys::KeySource::File,
-        "imported": imported::load(&shared.data_dir).iter().map(|i| json!({ "name": i.name, "path": i.path, "exists": std::path::Path::new(&i.path).exists() })).collect::<Vec<_>>(),
+        "imported": imported::load(&shared.data_dir).iter().map(|i| json!({ "name": i.name, "path": i.path, "exists": std::path::Path::new(&i.path).exists(), "about": imported::about(std::path::Path::new(&i.path)) })).collect::<Vec<_>>(),
         "models": MODELS.iter().map(|m| json!({ "id": m.0, "name": m.1, "downloaded": downloaded.contains(&m.0), "sees": PROJECTORS.iter().any(|p| p.0 == m.0) })).collect::<Vec<_>>(),
     }))
 }

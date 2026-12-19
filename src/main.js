@@ -36,11 +36,13 @@ const mark = (s) => `<svg width="${s}" height="${s}" viewBox="0 0 100 100" overf
 for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = ICONS[el.dataset.icon];
 for (const el of document.querySelectorAll('[data-mark]')) el.innerHTML = mark(Number(el.dataset.mark));
 
-// Maker logo for a model name (same files as the phone's model list).
-const LOGOS = [[/qwen/i, 'qwen-color'], [/llama/i, 'meta-color'], [/gemma/i, 'gemma-color'], [/deepseek/i, 'deepseek-color'], [/phi/i, 'microsoft-color'], [/smol/i, 'huggingface-color'], [/lfm/i, 'liquid']];
-function logo(name, sm = false) {
-  const hit = LOGOS.find(([re]) => re.test(name ?? ''));
-  return hit ? `<span class="logo${sm ? ' sm' : ''}"><img src="logos/${hit[1]}.svg" alt=""></span>` : `<span class="logo${sm ? ' sm' : ''}">${mark(sm ? 13 : 20).replace('currentColor', '#111')}</span>`;
+// Maker logo for a model (lobehub icons, as on the phone; Bonsai uses Prism ML's own mark). Makers that build on
+// another's design come first: Bonsai is built on Qwen.
+const LOGOS = [[/bonsai|prism/i, 'prism.png'], [/mistral|ministral|mixtral|devstral|magistral/i, 'mistral-color.svg'], [/deepseek/i, 'deepseek-color.svg'], [/qwen|qwq/i, 'qwen-color.svg'], [/llama|meta/i, 'meta-color.svg'], [/gemma|google/i, 'gemma-color.svg'], [/\bphi|microsoft/i, 'microsoft-color.svg'], [/smol|huggingface/i, 'huggingface-color.svg'], [/lfm|liquid/i, 'liquid.svg'], [/granite|ibm/i, 'ibm.svg'], [/nemotron|nvidia/i, 'nvidia-color.svg'], [/gpt-oss|openai/i, 'openai.svg'], [/olmo|allen/i, 'ai2-color.svg'], [/glm|zhipu/i, 'zhipu-color.svg'], [/cohere|command-r|aya/i, 'cohere-color.svg']];
+// about: what an imported file says about itself (its name, maker and design), checked after the shown name.
+function logo(name, sm = false, about = '') {
+  const hit = LOGOS.find(([re]) => re.test(name ?? '')) ?? LOGOS.find(([re]) => re.test(about ?? ''));
+  return hit ? `<span class="logo${sm ? ' sm' : ''}"><img src="logos/${hit[1]}" alt=""></span>` : `<span class="logo${sm ? ' sm' : ''}">${mark(sm ? 13 : 20).replace('currentColor', '#111')}</span>`;
 }
 
 // ---------- in-app confirm (replaces window.confirm) ----------
@@ -81,10 +83,10 @@ let busy = false;
 function note(text) {
   $('note').textContent = text || 'Any GGUF file works. Bigger models answer better and need more memory.';
 }
-function modelRow(name, sub, buttons) {
+function modelRow(name, sub, buttons, about = '') {
   const row = document.createElement('div');
   row.className = 'row';
-  row.innerHTML = `<div class="ml">${logo(name)}<div class="rt"><b>${esc(name)}</b><span>${esc(sub)}</span></div></div>`;
+  row.innerHTML = `<div class="ml">${logo(name, false, about)}<div class="rt"><b>${esc(name)}</b><span>${esc(sub)}</span></div></div>`;
   row.append(...buttons);
   return row;
 }
@@ -102,7 +104,7 @@ async function refresh() {
   $('running').innerHTML = s.loading
     ? `${logo('')}<div class="rt"><b>Loading the model…</b></div>`
     : s.model
-      ? `${logo(s.model)}<div class="rt"><b>${esc(s.model)}</b><span>Running on this computer</span></div><span class="pill good">Running</span>`
+      ? `${logo(s.model, false, s.imported?.find((i) => i.name === s.model)?.about)}<div class="rt"><b>${esc(s.model)}</b><span>Running on this computer</span></div><span class="pill good">Running</span>`
       : '<div class="rt"><b>No model running.</b><span>Run one below so you can chat here and your phone can use it.</span></div>';
   $('stop').disabled = !s.running;
   // Same rule as the phone for a computer model: guess thinking support from the name.
@@ -124,7 +126,7 @@ async function refresh() {
         if (JSON.parse(localStorage.getItem(LAST) ?? 'null')?.path === m.path) localStorage.removeItem(LAST);
         refresh();
       });
-      const row = modelRow(m.name, `Imported${m.exists ? '' : ' · File not found'}`, [button(s.model === m.name ? 'Running' : 'Run', s.model === m.name, () => start(m.path, m.name), off || !m.exists || s.model === m.name), rm]);
+      const row = modelRow(m.name, `Imported${m.exists ? '' : ' · File not found'}`, [button(s.model === m.name ? 'Running' : 'Run', s.model === m.name, () => start(m.path, m.name), off || !m.exists || s.model === m.name), rm], m.about);
       row.title = m.path;
       return row;
     }),

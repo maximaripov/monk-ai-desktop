@@ -43,6 +43,56 @@ pub fn add(dir: &Path, path: &Path) -> Result<Imported, String> {
     Ok(item)
 }
 
+// What a GGUF file says about itself: its name, maker and design (general.name, .organization, .basename,
+// .architecture), so an imported file gets its maker's logo whatever it is called. Empty if unreadable.
+pub fn about(path: &Path) -> String {
+    read_about(path).unwrap_or_default()
+}
+
+fn read_about(path: &Path) -> Option<String> {
+    let mut f = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let mut b8 = [0u8; 8];
+    let u32_ = |f: &mut dyn Read| -> Option<u32> { let mut b = [0u8; 4]; f.read_exact(&mut b).ok()?; Some(u32::from_le_bytes(b)) };
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic).ok()?;
+    if &magic != b"GGUF" || u32_(&mut f)? < 2 {
+        return None;
+    }
+    f.read_exact(&mut b8).ok()?; // tensor count
+    f.read_exact(&mut b8).ok()?;
+    let count = u64::from_le_bytes(b8);
+    fn u64_(f: &mut dyn Read) -> Option<u64> { let mut b = [0u8; 8]; f.read_exact(&mut b).ok()?; Some(u64::from_le_bytes(b)) }
+    fn text(f: &mut dyn Read) -> Option<String> {
+        let n = u64_(f)?;
+        if n > 1 << 20 { return None; }
+        let mut v = vec![0u8; n as usize];
+        f.read_exact(&mut v).ok()?;
+        Some(String::from_utf8_lossy(&v).into_owned())
+    }
+    fn skip(f: &mut dyn Read, kind: u32) -> Option<()> {
+        let size = match kind { 0 | 1 | 7 => 1, 2 | 3 => 2, 4 | 5 | 6 => 4, 10 | 11 | 12 => 8, 8 => { text(f)?; return Some(()); } 9 => {
+            let mut b = [0u8; 4]; f.read_exact(&mut b).ok()?; let inner = u32::from_le_bytes(b); let n = u64_(f)?;
+            for _ in 0..n { skip(f, inner)?; }
+            return Some(());
+        } _ => return None };
+        std::io::copy(&mut f.take(size), &mut std::io::sink()).ok()?;
+        Some(())
+    }
+    let mut found = Vec::new();
+    // The general.* keys come first; stop at the tokenizer (its arrays are large).
+    for _ in 0..count.min(64) {
+        let key = text(&mut f)?;
+        if key.starts_with("tokenizer.") { break; }
+        let kind = u32_(&mut f)?;
+        if kind == 8 && matches!(key.as_str(), "general.name" | "general.organization" | "general.basename" | "general.architecture") {
+            found.push(text(&mut f)?);
+        } else {
+            skip(&mut f, kind)?;
+        }
+    }
+    Some(found.join(" "))
+}
+
 // Takes the model off the list; the file itself is the user's and stays.
 pub fn remove(dir: &Path, path: &str) -> Result<(), String> {
     let mut list = load(dir);
@@ -58,6 +108,35 @@ mod tests {
         let d = std::env::temp_dir().join(format!("monk-imp-{}", crate::keys::new_key()[0..6].iter().map(|b| format!("{b:02x}")).collect::<String>()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    // A small GGUF header: an array and a number before the keys that matter, then the tokenizer.
+    #[test]
+    fn about_reads_name_maker_and_design_from_the_header() {
+        fn t(v: &mut Vec<u8>, s: &str) { v.extend((s.len() as u64).to_le_bytes()); v.extend(s.as_bytes()); }
+        let mut v = b"GGUF".to_vec();
+        v.extend(3u32.to_le_bytes());
+        v.extend(0u64.to_le_bytes());
+        v.extend(5u64.to_le_bytes());
+        t(&mut v, "general.tags"); v.extend(9u32.to_le_bytes()); v.extend(8u32.to_le_bytes()); v.extend(2u64.to_le_bytes()); t(&mut v, "a"); t(&mut v, "bc");
+        t(&mut v, "general.file_type"); v.extend(4u32.to_le_bytes()); v.extend(15u32.to_le_bytes());
+        t(&mut v, "general.architecture"); v.extend(8u32.to_le_bytes()); t(&mut v, "qwen3");
+        t(&mut v, "general.name"); v.extend(8u32.to_le_bytes()); t(&mut v, "Ternary Bonsai 2 9B");
+        t(&mut v, "tokenizer.ggml.model"); v.extend(8u32.to_le_bytes()); t(&mut v, "gpt2");
+        let d = tmp();
+        let p = d.join("renamed.gguf");
+        std::fs::write(&p, &v).unwrap();
+        assert_eq!(about(&p), "qwen3 Ternary Bonsai 2 9B");
+        std::fs::write(&p, b"GGUF\x03\x00").unwrap();
+        assert_eq!(about(&p), "");
+    }
+
+    #[test]
+    #[ignore]
+    fn about_real_files() {
+        for e in std::fs::read_dir("C:/Users/aripo/Apps/Monk-phase1/bench/models").unwrap().flatten() {
+            println!("{} => {}", e.file_name().to_string_lossy(), about(&e.path()));
+        }
     }
 
     #[test]
