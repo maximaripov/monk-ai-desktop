@@ -24,6 +24,8 @@ const ICONS = {
   data: svg('<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/>'),
   globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/>', 18),
   plus: svg('<path d="M12 5v14M5 12h14"/>', 18),
+  mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>', 18),
+  wave: svg('<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>', 18),
   send: svg('<path d="M12 19V5M5 12l7-7 7 7"/>'),
   stop: '<svg width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" rx="2.5" fill="currentColor"/></svg>',
   // The phone's SF 'brain' as two lobes with folds.
@@ -468,6 +470,7 @@ function busyButton(on) {
   $('send').disabled = !on && !$('text').value.trim();
   $('think').disabled = on;
   $('add').disabled = on;
+  $('mic').disabled = on || talking;
   $('web').disabled = on;
 }
 
@@ -482,8 +485,13 @@ function live(text) {
 $('say').onsubmit = async (e) => {
   e.preventDefault();
   if (chatBusy) return invoke('chat_stop');
-  const text = $('text').value.trim();
-  if (!text) return;
+  await send($('text').value.trim());
+};
+
+// Sends a message and shows the reply as it is written. Returns the answer's text, or null when it was not answered.
+async function send(text) {
+  if (!text) return null;
+  let answer = null;
   const files = pending;
   pending = [];
   drawChips();
@@ -517,6 +525,7 @@ $('say').onsubmit = async (e) => {
     const think = thinkOn && !$('think').classList.contains('hidden');
     const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId, think, web: webOn && !!web.provider, today: new Date().toDateString(), files });
     chatId = r.id;
+    answer = got.includes('</think>') ? got.slice(got.indexOf('</think>') + 8) : /^\s*<think>/.test(got) ? '' : got;
     body.innerHTML = live(got) + doneLine({ secs: r.secs, tps: r.tps, out_tokens: r.tokens }, n);
     await loadChats();
     $('ctitle').textContent = chats.find((c) => c.id === chatId)?.title ?? 'Chat';
@@ -538,6 +547,224 @@ $('say').onsubmit = async (e) => {
   chatBusy = false;
   busyButton(false);
   scrollDown();
+  return answer;
+}
+
+// ---------- dictate (mic) and talk (waveform), as on the phone: offline, on this computer ----------
+// The phone's silence rule (voice/silence.ts): judged against the room's own quiet level, sampled every ~100 ms.
+const VOICE_SILENCE = { riseDb: 15, quietRiseDb: 8, quietMs: 1500, maxMs: 30000, noSpeechMs: 8000 };
+function silenceDetector(o = VOICE_SILENCE) {
+  let startAt = null, heard = false, quietSince = null;
+  const recent = [];
+  return (db, atMs) => {
+    startAt ??= atMs;
+    recent.push(Math.max(db, -90));
+    if (recent.length > 50) recent.shift();
+    const sorted = [...recent].sort((a, b) => a - b);
+    const floor = sorted[Math.min(4, sorted.length - 1)];
+    if (sorted[sorted.length - 1] > floor + o.riseDb) heard = true;
+    if (atMs - startAt >= o.maxMs) return heard ? 'done' : 'no-speech';
+    if (!heard) return atMs - startAt < o.noSpeechMs ? 'listening' : 'no-speech';
+    if (db >= floor + o.quietRiseDb) { quietSince = null; return 'listening'; }
+    quietSince ??= atMs;
+    return atMs - quietSince >= o.quietMs ? 'done' : 'listening';
+  };
+}
+
+// 16 kHz mono 16-bit WAV, what the speech model reads.
+function wav16k(samples) {
+  const b = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const str = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); b.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVEfmt ');
+  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 16000, true);
+  b.setUint32(28, 32000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); str(36, 'data'); b.setUint32(40, samples.length * 2, true);
+  samples.forEach((v, i) => b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 0x7fff, true));
+  return new Uint8Array(b.buffer);
+}
+
+// Records until stop() is called or, with onLevel, until it says the turn is over. Resolves to the WAV bytes.
+// shortcut: Linux WebKitGTK keeps the microphone off in web views by default, so dictate and talk may not start there;
+// record in Rust (cpal) if Linux users need them.
+async function record(onLevel) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  const ctx = new AudioContext();
+  const src = ctx.createMediaStreamSource(stream);
+  const node = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  let finish;
+  const done = new Promise((r) => (finish = r));
+  node.onaudioprocess = (e) => {
+    const x = e.inputBuffer.getChannelData(0);
+    chunks.push(new Float32Array(x));
+    let sum = 0;
+    for (const v of x) sum += v * v;
+    const db = 20 * Math.log10(Math.sqrt(sum / x.length) || 1e-8);
+    const said = onLevel?.(db, performance.now());
+    if (said && said !== 'listening') finish(said);
+  };
+  src.connect(node);
+  node.connect(ctx.destination);
+  const stop = () => finish('done');
+  const wavP = done.then(async (how) => {
+    node.disconnect();
+    src.disconnect();
+    for (const t of stream.getTracks()) t.stop();
+    const rate = ctx.sampleRate;
+    await ctx.close();
+    if (how === 'no-speech') return null;
+    const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+    let at = 0;
+    for (const c of chunks) { all.set(c, at); at += c.length; }
+    if (all.length < rate / 4) return null;
+    const off = new OfflineAudioContext(1, Math.ceil((all.length * 16000) / rate), 16000);
+    const buf = off.createBuffer(1, all.length, rate);
+    buf.copyToChannel(all, 0);
+    const s = off.createBufferSource();
+    s.buffer = buf;
+    s.connect(off.destination);
+    s.start();
+    return wav16k((await off.startRendering()).getChannelData(0));
+  });
+  return { stop, wav: wavP };
+}
+
+const vnote = (t) => ($('vnote').textContent = t);
+const hear = (wav) => invoke('transcribe', wav, { headers: { 'x-lang': navigator.language || 'en' } });
+
+// The speech model (and for Talk, Monk's voice) downloads once, after a yes.
+async function voiceReady(kinds) {
+  const st = await invoke('voice_state');
+  const need = kinds.filter((k) => !st[k]);
+  if (!need.length) return true;
+  const what = need.map((k) => (k === 'speech' ? 'the speech model (about 160 MB)' : "Monk's voice (about 145 MB)")).join(' and ');
+  if (!(await ask('Download for voice?', `Monk AI needs ${what} to hear you${need.includes('voice') ? ' and speak' : ''}, once. It runs on this computer; nothing you say leaves it.`, 'Download'))) return false;
+  for (const k of need) {
+    const off = await listen('download', (e) => { if (e.payload.id === `voice-${k}`) vnote(`Downloading ${k === 'speech' ? 'speech model' : 'voice'}… ${Math.floor((100 * e.payload.got) / (e.payload.total || 1))}%`); });
+    try {
+      await invoke('voice_get', { kind: k });
+    } catch (e) {
+      off();
+      vnote('');
+      showErr(String(e));
+      return false;
+    }
+    off();
+  }
+  vnote('');
+  return true;
+}
+
+function micError(e) {
+  showErr(e?.name === 'NotAllowedError' ? 'Monk AI may not use the microphone. Allow it in your computer\'s privacy settings.' : 'The microphone could not start.');
+}
+
+// Dictate: tap to start, tap again to stop; what was said goes into the message box.
+let dictating = null;
+$('mic').onclick = async () => {
+  if (dictating) return dictating.stop();
+  if (!(await voiceReady(['speech']))) return;
+  try {
+    dictating = await record();
+  } catch (e) {
+    return micError(e);
+  }
+  $('mic').classList.add('live');
+  $('mic').setAttribute('aria-pressed', 'true');
+  vnote('Listening… tap the mic to stop.');
+  const wav = await dictating.wav;
+  dictating = null;
+  $('mic').classList.remove('live');
+  $('mic').setAttribute('aria-pressed', 'false');
+  if (!wav) return vnote('');
+  vnote('Writing down what you said…');
+  try {
+    const said = await hear(wav);
+    if (said) {
+      $('text').value = [$('text').value.trim(), said].filter(Boolean).join(' ');
+      grow();
+      $('text').focus();
+    }
+  } catch (e) {
+    showErr(String(e));
+  }
+  vnote('');
+};
+
+// The phone's speakable(): a markdown reply as plain words. splitSentences: one sentence at a time.
+const speakable = (t) => t.replace(/```[\s\S]*?```/g, ' (code) ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s{0,3}(#{1,6}|[-*+]|\d+[.)]|>)\s+/gm, '').replace(/[*_`~]/g, '').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+const sentences = (t) => (t.match(/[^\n]+?(?:[.!?]+(?=\s|$)|(?=\n)|$)/g) ?? []).map((s) => s.trim()).filter((s) => /[\p{L}\p{N}]/u.test(s));
+
+// Monk's voice is American English, as on the phone; other languages use the computer's own voice.
+let playing = null;
+async function say(text) {
+  const words = speakable(text);
+  if (!words) return;
+  if (!/^en\b/i.test(navigator.language || 'en')) {
+    return new Promise((r) => { const u = new SpeechSynthesisUtterance(words); u.onend = u.onerror = r; speechSynthesis.speak(u); playing = { stop: () => speechSynthesis.cancel() }; });
+  }
+  // The next sentence is made while one plays.
+  const parts = sentences(words);
+  let next = parts.length ? invoke('speak', { text: parts[0] }) : null;
+  for (let i = 0; i < parts.length && talking; i++) {
+    const bytes = await next.catch(() => null);
+    next = i + 1 < parts.length ? invoke('speak', { text: parts[i + 1] }) : null;
+    if (!bytes || !talking) continue;
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+    await new Promise((r) => {
+      const a = new Audio(url);
+      a.onended = a.onerror = r;
+      playing = { stop: () => { a.pause(); r(); } };
+      a.play().catch(r);
+    });
+    URL.revokeObjectURL(url);
+  }
+  playing = null;
+}
+
+// Talk: listen, answer, speak, and listen again, until the waveform is tapped again.
+let talking = false;
+let listening = null;
+function drawTalk() {
+  $('talk').classList.toggle('live', talking);
+  $('talk').setAttribute('aria-pressed', String(talking));
+  $('mic').disabled = talking;
+}
+$('talk').onclick = async () => {
+  if (talking) {
+    talking = false;
+    listening?.stop();
+    playing?.stop();
+    if (chatBusy) invoke('chat_stop');
+    drawTalk();
+    return vnote('');
+  }
+  if (!(await voiceReady(['speech', 'voice']))) return;
+  talking = true;
+  drawTalk();
+  while (talking) {
+    vnote('Listening…');
+    try {
+      listening = await record(silenceDetector());
+    } catch (e) {
+      micError(e);
+      break;
+    }
+    const wav = await listening.wav;
+    listening = null;
+    if (!talking) break;
+    if (!wav) { vnote('I did not hear anything.'); break; }
+    vnote('Thinking…');
+    let said = '';
+    try { said = await hear(wav); } catch (e) { showErr(String(e)); break; }
+    if (!said || !talking) continue;
+    const answer = await send(said);
+    if (answer == null || !talking) break;
+    vnote('Speaking… tap the waveform to end.');
+    await say(answer);
+  }
+  talking = false;
+  drawTalk();
+  if (!$('vnote').textContent.startsWith('I did not')) vnote('');
 };
 
 // ---------- settings switches ----------

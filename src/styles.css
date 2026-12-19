@@ -85,6 +85,8 @@ svg { display: block; }
 .fchip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fchip button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 5px; }
 .ufiles { align-self: flex-end; color: var(--muted); font-size: 12px; margin-bottom: -6px; }
+.vnote { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ib.live { color: var(--bad); }
 .sendb:disabled { opacity: .35; cursor: default; }
 
 .face { position: relative; display: inline-block; flex: none; }

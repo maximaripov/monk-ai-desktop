@@ -10,6 +10,7 @@ mod chat;
 mod tasks;
 mod web;
 mod attach;
+mod voice;
 mod relay;
 
 use std::path::PathBuf;
@@ -147,26 +148,27 @@ async fn download(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, 
     tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     // The projector first: once <id>.gguf is there, the model counts as downloaded and must be able to see.
     if let Some((_, p)) = PROJECTORS.iter().find(|p| p.0 == id) {
-        fetch(&app, &id, p, &dir.join(format!("{id}.mmproj.gguf"))).await?;
+        fetch(&app, &id, p, &dir.join(format!("{id}.mmproj.gguf")), 0, 0).await?;
     }
     let done = dir.join(format!("{id}.gguf"));
-    fetch(&app, &id, url, &done).await?;
+    fetch(&app, &id, url, &done, 0, 0).await?;
     Ok(done.to_string_lossy().into_owned())
 }
 
-async fn fetch(app: &tauri::AppHandle, id: &str, url: &str, done: &std::path::Path) -> Result<(), String> {
+// base and all: progress across several files of one download (0 and 0 for a single file).
+async fn fetch(app: &tauri::AppHandle, id: &str, url: &str, done: &std::path::Path, base: u64, all: u64) -> Result<(), String> {
     if done.exists() {
         return Ok(());
     }
-    let part = done.with_extension("gguf.part");
+    let part = done.with_file_name(format!("{}.part", done.file_name().and_then(|n| n.to_str()).unwrap_or("download")));
     let res = reqwest::get(url).await.map_err(|_| "Download failed. Check your connection.")?;
     if !res.status().is_success() {
         return Err(format!("Download failed ({}).", res.status().as_u16()));
     }
-    let total = res.content_length().unwrap_or(0);
+    let total = if all > 0 { all } else { res.content_length().unwrap_or(0) };
     let mut file = tokio::fs::File::create(&part).await.map_err(|e| e.to_string())?;
-    let mut got: u64 = 0;
-    let mut last = 0u64;
+    let mut got: u64 = base;
+    let mut last = base;
     let mut stream = res.bytes_stream();
     use tokio::io::AsyncWriteExt;
     while let Some(chunk) = stream.next().await {
@@ -181,6 +183,73 @@ async fn fetch(app: &tauri::AppHandle, id: &str, url: &str, done: &std::path::Pa
     file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
     tokio::fs::rename(&part, done).await.map_err(|e| e.to_string())
+}
+
+// ---------- dictate and talk ----------
+#[tauri::command]
+fn voice_state(shared: tauri::State<'_, Arc<Shared>>) -> Value {
+    json!({ "speech": voice::ready(&shared.data_dir, "speech"), "voice": voice::ready(&shared.data_dir, "voice") })
+}
+
+// kind: speech (Whisper base, about 160 MB) or voice (Supertonic 3, about 145 MB). Progress comes as "download" events.
+#[tauri::command]
+async fn voice_get(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, kind: String) -> Result<(), String> {
+    let files = voice::files(&kind);
+    if files.is_empty() {
+        return Err("unknown speech model".into());
+    }
+    let d = voice::dir(&shared.data_dir, &kind);
+    tokio::fs::create_dir_all(&d).await.map_err(|e| e.to_string())?;
+    let all: u64 = files.iter().map(|m| m.bytes).sum();
+    let mut base = 0;
+    for m in files {
+        let p = d.join(m.name);
+        if std::fs::metadata(&p).map(|x| x.len() != m.bytes).unwrap_or(false) {
+            let _ = std::fs::remove_file(&p);
+        }
+        fetch(&app, &format!("voice-{kind}"), m.url, &p, base, all).await?;
+        // The exact size, as on the phone: a cut-off file is thrown away, never used.
+        if std::fs::metadata(&p).map(|x| x.len()).unwrap_or(0) != m.bytes {
+            let _ = std::fs::remove_file(&p);
+            return Err("The download was incomplete. Try again.".into());
+        }
+        base += m.bytes;
+    }
+    Ok(())
+}
+
+// What was said: the window sends a 16 kHz mono WAV as the raw body and the language in the x-lang header.
+#[tauri::command]
+async fn transcribe(shared: tauri::State<'_, Arc<Shared>>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(wav) = request.body() else { return Err("No recording.".into()) };
+    let lang = voice::language(request.headers().get("x-lang").and_then(|v| v.to_str().ok()).unwrap_or("en"));
+    if !voice::ready(&shared.data_dir, "speech") {
+        return Err("Download the speech model first.".into());
+    }
+    let model = voice::dir(&shared.data_dir, "speech");
+    let file = voice::dir(&shared.data_dir, "heard").with_extension("wav");
+    tokio::fs::write(&file, wav).await.map_err(|e| e.to_string())?;
+    let out = voice::run(&voice::program(&shared.resource_dir, "sherpa-onnx-offline"), &voice::speech_args(&model, &file, &lang)).await;
+    let _ = tokio::fs::remove_file(&file).await;
+    Ok(voice::heard(&out?))
+}
+
+static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+// One sentence in Monk's voice, as WAV bytes. Several may be made at once while one plays, so each gets its own file.
+#[tauri::command]
+async fn speak(shared: tauri::State<'_, Arc<Shared>>, text: String) -> Result<tauri::ipc::Response, String> {
+    if !voice::ready(&shared.data_dir, "voice") {
+        return Err("Download Monk's voice first.".into());
+    }
+    let text: String = text.chars().take(600).collect();
+    let n = SAID.fetch_add(1, Ordering::SeqCst);
+    let file = voice::dir(&shared.data_dir, &format!("said-{n}")).with_extension("wav");
+    let r = voice::run(&voice::program(&shared.resource_dir, "sherpa-onnx-offline-tts"), &voice::voice_args(&voice::dir(&shared.data_dir, "voice"), &file, &text)).await;
+    let bytes = tokio::fs::read(&file).await;
+    let _ = tokio::fs::remove_file(&file).await;
+    r?;
+    Ok(tauri::ipc::Response::new(bytes.map_err(|_| "Monk's voice could not speak this.".to_string())?))
 }
 
 #[tauri::command]
@@ -645,7 +714,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![agent_list, chat_stop, web_get, web_set, web_clear, pdf_text,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
+        .invoke_handler(tauri::generate_handler![agent_list, chat_stop, web_get, web_set, web_clear, pdf_text, voice_state, voice_get, transcribe, speak,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.

@@ -32,7 +32,8 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "llama/": "llama/"
+      "llama/": "llama/",
+      "sherpa/": "sherpa/"
     }
   }
 }

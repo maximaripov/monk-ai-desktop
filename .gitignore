@@ -26,3 +26,4 @@ src-tauri/llama/
 src-tauri/target/
 src-tauri/gen/
 node_modules/
+src-tauri/sherpa/

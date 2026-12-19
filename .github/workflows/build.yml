@@ -43,9 +43,18 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libvulkan1
       - run: npm ci
       - run: node scripts/fetch-llama.mjs ${{ matrix.llama }}
+      - run: node scripts/fetch-sherpa.mjs ${{ matrix.llama }}
       - name: The bundled llama-server runs here
         shell: bash
         run: src-tauri/llama/llama-server${{ runner.os == 'Windows' && '.exe' || '' }} --version
+      - name: The bundled speech programs find their libraries here
+        shell: bash
+        # --help exits 0 or 1; a missing library exits otherwise (127 on Linux and Windows, an abort on a Mac).
+        run: |
+          for p in sherpa-onnx-offline sherpa-onnx-offline-tts; do
+            code=0; src-tauri/sherpa/bin/$p${{ runner.os == 'Windows' && '.exe' || '' }} --help > /dev/null 2>&1 || code=$?
+            echo "$p exit $code"; [ $code -le 1 ]
+          done
       - run: npx tauri build --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
