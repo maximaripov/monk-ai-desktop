@@ -2574,6 +2574,7 @@ dependencies = [
  "local-ip-address",
  "qrcode",
  "rand 0.8.8",
+ "regex",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",

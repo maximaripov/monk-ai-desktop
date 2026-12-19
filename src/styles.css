@@ -43,6 +43,7 @@ svg { display: block; }
 .u { align-self: flex-end; background: #3A3A3C; color: #F2F2F7; padding: 9px 14px; border-radius: 16px 16px 4px 16px; max-width: 70%; white-space: pre-wrap; font-size: 14.5px; }
 .a { display: flex; gap: 12px; align-items: flex-start; }
 .a .who { flex: none; margin-top: 2px; }
+.a .stack { flex: 1; min-width: 0; }
 .a .doc { flex: 1; min-width: 0; font-size: 15px; line-height: 1.6; }
 .doc p { margin: 0 0 8px; } .doc h3 { font-size: 16px; margin: 6px 0; } .doc ul, .doc ol { margin: 4px 0 8px; padding-left: 22px; } .doc li { margin: 2px 0; }
 .doc code { font: 13px Consolas, monospace; background: var(--element); padding: 1px 5px; border-radius: 5px; }
@@ -74,6 +75,10 @@ svg { display: block; }
 * { scrollbar-width: none; }
 ::-webkit-scrollbar { display: none; }
 .thought { color: var(--muted); font-size: 13.5px; border-left: 2px solid var(--line); padding-left: 10px; margin-bottom: 10px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.field { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--text); font: inherit; font-size: 14px; padding: 8px 10px; outline: 0; }
+.field:focus { border-color: var(--muted); }
+.lookup { color: var(--muted); font-size: 12.5px; margin-bottom: 8px; display: flex; gap: 6px; align-items: center; min-width: 0; }
+.lookup span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sendb:disabled { opacity: .35; cursor: default; }
 
 .face { position: relative; display: inline-block; flex: none; }

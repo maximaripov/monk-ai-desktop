@@ -8,6 +8,7 @@ mod store;
 mod imported;
 mod chat;
 mod tasks;
+mod web;
 mod relay;
 
 use std::path::PathBuf;
@@ -197,7 +198,7 @@ fn chat_list(shared: tauri::State<'_, Arc<Shared>>) -> Vec<Value> {
 #[tauri::command]
 fn chat_open(shared: tauri::State<'_, Arc<Shared>>, id: String) -> Vec<Value> {
     let Ok(st) = shared.store.lock() else { return vec![] };
-    messages_of(&st, &id).iter().map(|r| json!({ "role": r.data["role"], "content": r.data["content"], "out_tokens": r.data["out_tokens"], "tps": r.data["tps"], "secs": r.data["secs"] })).collect()
+    messages_of(&st, &id).iter().map(|r| json!({ "role": r.data["role"], "content": r.data["content"], "out_tokens": r.data["out_tokens"], "tps": r.data["tps"], "secs": r.data["secs"], "lookup": r.data["lookup"] })).collect()
 }
 
 // The phone's agents, synced here, so a chat on the computer can be with one of them.
@@ -232,6 +233,54 @@ fn message(shared: &Shared, conversation_id: &str, role: &str, content: &str) ->
     })
 }
 
+// A whole (not streamed) answer from the running model, for short passes such as the search words. Empty on failure.
+async fn complete(port: u16, api_key: &str, body: Value) -> String {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
+    tauri::async_runtime::spawn(link::chat(port, api_key.to_string(), body, tx));
+    let mut out = String::new();
+    while let Some(l) = rx.recv().await {
+        if l["done"] == true {
+            out = l["content"].as_str().unwrap_or("").to_string();
+        }
+    }
+    out
+}
+
+// Web search settings: the service's id in web.json next to the data, the key in the system's secure store (never synced).
+fn web_conf(shared: &Shared) -> Option<(String, String)> {
+    let id = std::fs::read_to_string(shared.data_dir.join("web.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())?["provider"].as_str()?.to_string();
+    let key = String::from_utf8(keys::Vault::get(&shared.vault, "web-search").ok()??).ok()?;
+    Some((id, key))
+}
+
+#[tauri::command]
+fn web_get(shared: tauri::State<'_, Arc<Shared>>) -> Value {
+    let conf = web_conf(&shared);
+    json!({
+        "provider": conf.as_ref().map(|c| c.0.clone()),
+        "providers": web::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "keyPage": p.key_page })).collect::<Vec<_>>(),
+    })
+}
+
+#[tauri::command]
+fn web_set(shared: tauri::State<'_, Arc<Shared>>, provider: String, key: String) -> Result<(), String> {
+    web::provider(&provider).ok_or("Unknown search service.")?;
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("Paste your key first.".into());
+    }
+    if !keys::Vault::set(&shared.vault, "web-search", key.as_bytes()) {
+        return Err("Windows would not save the key.".into());
+    }
+    std::fs::write(shared.data_dir.join("web.json"), json!({ "provider": provider }).to_string()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn web_clear(shared: tauri::State<'_, Arc<Shared>>) {
+    let _ = std::fs::remove_file(shared.data_dir.join("web.json"));
+    keys::Vault::set(&shared.vault, "web-search", b"");
+}
+
 // Set by the Stop button; chat_send clears it when a reply starts.
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -241,7 +290,7 @@ fn chat_stop() {
 }
 
 #[tauri::command]
-async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>, think: Option<bool>) -> Result<Value, String> {
+async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>, think: Option<bool>, web: Option<bool>, today: Option<String>) -> Result<Value, String> {
     let sent_ms = now_ms();
     STOP.store(false, Ordering::SeqCst);
     let (port, api_key, model) = {
@@ -259,14 +308,50 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
         }
     };
     put(&shared, message(&shared, &id, "user", &text)?)?;
-    let prompt = {
+    let mut prompt = {
         let st = shared.store.lock().map_err(|_| "The synced data is not available.")?;
         let agent = st.get("conversations", &id).and_then(|c| c.data["assistant_id"].as_str().and_then(|a| st.get("assistants", a)));
         chat::build_prompt(&st.list("memories"), agent.as_ref(), &messages_of(&st, &id), &model)
     };
+    // Web (the globe): the app searches by itself for questions, as on the phone. A missing key or a failed search is the reply.
+    let web_on = web.unwrap_or(false);
+    let mut lookup: Option<String> = None;
+    let mut fixed: Option<String> = None;
+    let mut note = web::note(web_on).to_string();
+    if web_on && web::wants_web(&text) {
+        match web_conf(&shared) {
+            None => fixed = Some("Web search is not connected. Add a key in Settings > Web search.".into()),
+            Some((pid, key)) => {
+                let earlier = prompt.iter().filter(|m| m["role"] == "user").rev().nth(1).and_then(|m| m["content"].as_str()).map(str::to_string);
+                let today = today.unwrap_or_default();
+                let raw = complete(port, &api_key, json!({ "messages": web::query_messages(&text, earlier.as_deref(), &today), "response_format": web::query_schema(), "n_predict": 60, "temperature": 0 })).await;
+                let query = web::parse_query(&raw, &text);
+                let name = web::provider(&pid).map(|p| p.name).unwrap_or("web");
+                let _ = app.emit("chat-lookup", json!({ "id": id, "label": format!("Searching the web ({name}): \"{query}\"…") }));
+                match web::search(&pid, &key, &query).await {
+                    Err(e) => fixed = Some(e),
+                    Ok(found) => {
+                        let hosts = web::hosts_of(&found);
+                        let label = format!("Searched the web ({name}): \"{query}\"{}", if hosts.is_empty() { String::new() } else { format!(" · {}", hosts.join(", ")) });
+                        let _ = app.emit("chat-lookup", json!({ "id": id, "label": label }));
+                        lookup = Some(label);
+                        note = web::found_note(&query, &web::format_results(&found, web::RESULTS_CHARS_MAX));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(sys) = prompt[0]["content"].as_str().map(|c| format!("{c}{note}")) {
+        prompt[0]["content"] = json!(sys);
+    }
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
-    tauri::async_runtime::spawn(link::chat(port, api_key, json!({ "messages": prompt, "enable_thinking": think.unwrap_or(false), "n_predict": 1024, "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": -1 }), tx));
-    let mut reply = String::new();
+    if let Some(t) = &fixed {
+        let _ = app.emit("chat-token", json!({ "id": id, "token": t }));
+        drop(tx);
+    } else if !STOP.load(Ordering::SeqCst) {
+        tauri::async_runtime::spawn(link::chat(port, api_key, json!({ "messages": prompt, "enable_thinking": think.unwrap_or(false), "n_predict": 1024, "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": -1 }), tx));
+    }
+    let mut reply = fixed.unwrap_or_default();
     let (mut tokens, mut first_ms) = (0usize, 0i64);
     while let Some(l) = rx.recv().await {
         // Stop: leave the loop; dropping rx ends the stream, and the part already written is kept.
@@ -295,8 +380,12 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
     m.data["out_tokens"] = json!(tokens);
     m.data["tps"] = json!(tps);
     m.data["secs"] = json!(secs);
+    // The search line above the reply; only the desktop shows it (the phone keeps its own cards).
+    if let Some(l) = &lookup {
+        m.data["lookup"] = json!(l);
+    }
     put(&shared, m)?;
-    Ok(json!({ "id": id, "tokens": tokens, "tps": tps, "secs": secs }))
+    Ok(json!({ "id": id, "tokens": tokens, "tps": tps, "secs": secs, "lookup": lookup }))
 }
 
 #[tauri::command]
@@ -508,7 +597,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![agent_list, chat_stop,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
+        .invoke_handler(tauri::generate_handler![agent_list, chat_stop, web_get, web_set, web_clear,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.

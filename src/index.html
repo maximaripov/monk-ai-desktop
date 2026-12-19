@@ -28,6 +28,7 @@
           <button class="nb" data-page="pair"><span class="ic" data-icon="phone"></span><span class="tt">Pair your phone</span></button>
           <button class="nb" data-page="away"><span class="ic" data-icon="cloud"></span><span class="tt">Away from home</span></button>
           <div class="sec">Access</div>
+          <button class="nb" data-page="web"><span class="ic" data-icon="globe"></span><span class="tt">Web search</span></button>
           <button class="nb" data-page="vault"><span class="ic" data-icon="folder"></span><span class="tt">Obsidian vault</span></button>
           <button class="nb" data-page="cmds"><span class="ic" data-icon="term"></span><span class="tt">Commands</span></button>
           <div class="sec">Your data</div>
@@ -55,6 +56,7 @@
           <textarea id="text" rows="1" placeholder="Message Monk AI" autocomplete="off"></textarea>
           <div class="crow">
             <button type="button" class="ib hidden" id="think" aria-label="Think before answering" aria-pressed="false" title="Think before answering" data-icon="brain"></button>
+            <button type="button" class="ib" id="web" aria-label="Search the web" aria-pressed="false" title="Search the web" data-icon="globe"></button>
             <span class="gap"></span>
             <button class="sendb" id="send" aria-label="Send" data-icon="send"></button>
           </div>
@@ -100,6 +102,16 @@
           </div>
           <div class="grp pad state"><p id="away-state"></p></div>
           <p class="foot">Messages go through the Monk relay, still encrypted with your pairing key, so the relay cannot read them.</p>
+        </section>
+
+        <section class="page" id="p-web">
+          <h1>Web search</h1>
+          <h4>Search service</h4>
+          <div class="grp" id="web-list"></div>
+          <h4>Your key</h4>
+          <div class="grp"><div class="row"><input class="field" id="web-key" type="password" placeholder="Paste the key from your service" autocomplete="off" spellcheck="false" /><button class="btn" id="web-save">Save</button></div></div>
+          <div class="acts"><button class="btn ghost danger hidden" id="web-clear">Disconnect</button></div>
+          <p class="foot" id="web-note">Turn on the globe in a chat and Monk AI searches the web for questions. Only the search words go to the service, with your own key. The key stays in Windows' secure store on this computer and is never synced.</p>
         </section>
 
         <section class="page" id="p-vault">

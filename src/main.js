@@ -22,6 +22,7 @@ const ICONS = {
   folder: svg('<path d="M4 5h6l2 2h8v12H4z"/>'),
   term: svg('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 10l3 2.5L7 15M12 15h5"/>'),
   data: svg('<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/>'),
+  globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/>', 18),
   send: svg('<path d="M12 19V5M5 12l7-7 7 7"/>'),
   stop: '<svg width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" rx="2.5" fill="currentColor"/></svg>',
   // The phone's SF 'brain' as two lobes with folds.
@@ -306,7 +307,7 @@ function addUser(text) {
 function addAnswer(m, n) {
   const d = document.createElement('div');
   d.className = 'a';
-  d.innerHTML = `<span class="who">${avatar(agentId, 26)}</span><div class="doc">${doc(m.content)}${doneLine(m, n)}</div>`;
+  d.innerHTML = `<span class="who">${avatar(agentId, 26)}</span><div class="stack">${lookupLine(m.lookup)}<div class="doc">${doc(m.content)}${doneLine(m, n)}</div></div>`;
   $('log').append(d);
   return d;
 }
@@ -366,6 +367,42 @@ const drawThink = () => { $('think').classList.toggle('on', thinkOn); $('think')
 $('think').onclick = () => { thinkOn = !thinkOn; localStorage.setItem('monk.think', thinkOn ? '1' : '0'); drawThink(); };
 drawThink();
 
+// Web search (the globe), as on the phone: on only with a service connected; tapping it without one opens Settings > Web search.
+let webOn = localStorage.getItem('monk.web') === '1';
+let web = { provider: null, providers: [] };
+const lookupLine = (label) => (label ? `<div class="lookup">${ICONS.globe}<span>${esc(label)}</span></div>` : '');
+const drawWeb = () => { const on = webOn && !!web.provider; $('web').classList.toggle('on', on); $('web').setAttribute('aria-pressed', String(on)); };
+$('web').onclick = () => {
+  if (!web.provider) return showPage('web');
+  webOn = !webOn;
+  localStorage.setItem('monk.web', webOn ? '1' : '0');
+  drawWeb();
+};
+let webPick = null;
+async function loadWeb() {
+  web = await invoke('web_get');
+  webPick = webPick ?? web.provider ?? web.providers[0]?.id;
+  $('web-list').innerHTML = web.providers
+    .map((p) => `<label class="row"><input type="radio" name="websvc" value="${p.id}"${p.id === webPick ? ' checked' : ''} /><div class="rt"><b>${esc(p.name)}</b><span>${p.id === web.provider ? 'Connected' : esc(p.keyPage)}</span></div></label>`)
+    .join('');
+  for (const r of $('web-list').querySelectorAll('input')) r.onchange = () => { webPick = r.value; };
+  $('web-clear').classList.toggle('hidden', !web.provider);
+  drawWeb();
+}
+$('web-save').onclick = async () => {
+  try {
+    await invoke('web_set', { provider: webPick, key: $('web-key').value });
+    $('web-key').value = '';
+    webOn = true;
+    localStorage.setItem('monk.web', '1');
+    await loadWeb();
+  } catch (e) {
+    $('web-note').textContent = String(e);
+  }
+};
+$('web-clear').onclick = async () => { await invoke('web_clear'); await loadWeb(); };
+loadWeb();
+
 // While a reply streams, Send turns into Stop, as on the phone.
 function busyButton(on) {
   $('send').classList.toggle('stop', on);
@@ -373,6 +410,7 @@ function busyButton(on) {
   $('send').setAttribute('aria-label', on ? 'Stop' : 'Send');
   $('send').disabled = !on && !$('text').value.trim();
   $('think').disabled = on;
+  $('web').disabled = on;
 }
 
 // A thinking model writes "<think>…</think>" first: show the thought dimmed above the answer while it streams.
@@ -404,13 +442,19 @@ $('say').onsubmit = async (e) => {
   scrollDown();
   let got = '';
   const off = await listen('chat-token', (ev) => {
+    if (ev.payload.id && chatId && ev.payload.id !== chatId) return;
     got += ev.payload.token;
     body.innerHTML = live(got);
     scrollDown();
   });
+  // "Searching the web…", then "Searched the web (…)": the line above the reply, as the phone's card.
+  const offLookup = await listen('chat-lookup', (ev) => {
+    reply.querySelector('.lookup')?.remove();
+    body.insertAdjacentHTML('beforebegin', lookupLine(ev.payload.label));
+  });
   try {
     const think = thinkOn && !$('think').classList.contains('hidden');
-    const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId, think });
+    const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId, think, web: webOn && !!web.provider, today: new Date().toDateString() });
     chatId = r.id;
     body.innerHTML = live(got) + doneLine({ secs: r.secs, tps: r.tps, out_tokens: r.tokens }, n);
     await loadChats();
@@ -426,6 +470,7 @@ $('say').onsubmit = async (e) => {
   }
   clearInterval(lines);
   off();
+  offLookup();
   chatBusy = false;
   busyButton(false);
   scrollDown();
