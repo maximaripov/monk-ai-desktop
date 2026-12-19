@@ -23,6 +23,9 @@ const ICONS = {
   term: svg('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 10l3 2.5L7 15M12 15h5"/>'),
   data: svg('<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/>'),
   send: svg('<path d="M12 19V5M5 12l7-7 7 7"/>'),
+  stop: '<svg width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" rx="2.5" fill="currentColor"/></svg>',
+  // The phone's SF 'brain' as two lobes with folds.
+  brain: svg('<path d="M12 5.5a3 3 0 0 0-5.6-1.2A3 3 0 0 0 4 9a3 3 0 0 0 .5 5.5A3.2 3.2 0 0 0 8 19.5a3 3 0 0 0 4-1z"/><path d="M12 5.5a3 3 0 0 1 5.6-1.2A3 3 0 0 1 20 9a3 3 0 0 1-.5 5.5 3.2 3.2 0 0 1-3.5 5 3 3 0 0 1-4-1z"/><path d="M12 5.5v13M8 9.5c1.2 0 2 .8 2 2M16 9.5c-1.2 0-2 .8-2 2"/>', 18),
   chev: svg('<path d="M6 9l6 6 6-6"/>', 14),
 };
 const mark = (s) => `<svg width="${s}" height="${s}" viewBox="0 0 100 100" overflow="visible" aria-hidden="true"><g transform="translate(50 50) scale(1.12) translate(-50 -50)" fill="none" stroke="currentColor" stroke-width="6.31" stroke-linecap="round" stroke-linejoin="round"><path d="M 70.31 65.17 L 58.09 50.00 L 66.27 31.43"/><path d="M 26.70 60.01 L 45.95 57.01 L 57.94 73.38"/><path d="M 52.98 24.82 L 45.95 42.99 L 25.78 45.19"/></g></svg>`;
@@ -98,6 +101,8 @@ async function refresh() {
       ? `${logo(s.model)}<div class="rt"><b>${esc(s.model)}</b><span>Running on this computer</span></div><span class="pill good">Running</span>`
       : '<div class="rt"><b>No model running.</b><span>Run one below so you can chat here and your phone can use it.</span></div>';
   $('stop').disabled = !s.running;
+  // Same rule as the phone for a computer model: guess thinking support from the name.
+  $('think').classList.toggle('hidden', !/qwen3|r1|think/i.test(s.model ?? ''));
   $('sb-model').innerHTML = s.loading ? '<i class="dot wait"></i>Loading the model…' : s.model ? `<i class="dot"></i>${esc(s.model)} running` : '<i class="dot off"></i>No model running';
   $('addr').textContent = s.linkError ?? `This computer: ${s.ip}, port ${s.port}. If Windows asks, allow Monk AI on private networks.`;
   $('qr').innerHTML = s.qr;
@@ -217,10 +222,6 @@ function showEmpty() {
   $('hello-face').innerHTML = a ? face(a, 64) : `<span class="mark spin">${mark(54)}</span>`;
   $('hello').textContent = a ? `${a.name} is ready.` : greeting();
   $('hello-sub').textContent = a ? 'This chat uses its instructions and its own memories.' : "Your phone's memories and agents are here too.";
-  $('agentstrip').innerHTML = [{ id: null, name: 'Monk AI' }, ...agents]
-    .map((x) => `<button class="chip${x.id === agentId ? ' on' : ''}" data-agent="${esc(x.id ?? '')}">${x.id ? face(x, 22) : `<span class="mark cm">${mark(18)}</span>`}<span>${esc(x.name)}</span></button>`)
-    .join('');
-  for (const b of $('agentstrip').querySelectorAll('[data-agent]')) b.onclick = () => pickAgent(b.dataset.agent || null);
 }
 
 function greeting() {
@@ -356,15 +357,39 @@ async function openChat(id) {
 $('newchat').onclick = () => { agentId = null; openChat(null); };
 
 const grow = () => { $('text').style.height = 'auto'; $('text').style.height = `${$('text').scrollHeight}px`; };
-$('text').oninput = () => { grow(); $('send').disabled = !$('text').value.trim() || chatBusy; };
-$('text').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('say').requestSubmit(); } };
+$('text').oninput = () => { grow(); $('send').disabled = !$('text').value.trim() && !chatBusy; };
+$('text').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!chatBusy) $('say').requestSubmit(); } };
+
+// Think before answering: the phone's brain button, saved like the phone's setting. Shown only for thinking models.
+let thinkOn = localStorage.getItem('monk.think') === '1';
+const drawThink = () => { $('think').classList.toggle('on', thinkOn); $('think').setAttribute('aria-pressed', String(thinkOn)); };
+$('think').onclick = () => { thinkOn = !thinkOn; localStorage.setItem('monk.think', thinkOn ? '1' : '0'); drawThink(); };
+drawThink();
+
+// While a reply streams, Send turns into Stop, as on the phone.
+function busyButton(on) {
+  $('send').classList.toggle('stop', on);
+  $('send').innerHTML = on ? ICONS.stop : ICONS.send;
+  $('send').setAttribute('aria-label', on ? 'Stop' : 'Send');
+  $('send').disabled = !on && !$('text').value.trim();
+  $('think').disabled = on;
+}
+
+// A thinking model writes "<think>…</think>" first: show the thought dimmed above the answer while it streams.
+function live(text) {
+  const end = text.indexOf('</think>');
+  const thought = (end < 0 ? (/^\s*<think>/.test(text) ? text : '') : text.slice(0, end)).replace('<think>', '').trim();
+  const answer = end < 0 ? (thought || /^\s*<think>/.test(text) ? '' : text) : text.slice(end + 8);
+  return (thought ? `<div class="thought">${esc(thought)}</div>` : '') + doc(answer);
+}
 
 $('say').onsubmit = async (e) => {
   e.preventDefault();
+  if (chatBusy) return invoke('chat_stop');
   const text = $('text').value.trim();
-  if (!text || chatBusy) return;
+  if (!text) return;
   chatBusy = true;
-  $('send').disabled = true;
+  busyButton(true);
   $('empty').classList.add('hidden');
   for (const el of $('log').querySelectorAll('.err')) el.remove();
   $('text').value = '';
@@ -380,13 +405,14 @@ $('say').onsubmit = async (e) => {
   let got = '';
   const off = await listen('chat-token', (ev) => {
     got += ev.payload.token;
-    body.innerHTML = doc(got);
+    body.innerHTML = live(got);
     scrollDown();
   });
   try {
-    const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId });
+    const think = thinkOn && !$('think').classList.contains('hidden');
+    const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId, think });
     chatId = r.id;
-    body.innerHTML = doc(got) + doneLine({ secs: r.secs, tps: r.tps, out_tokens: r.tokens }, n);
+    body.innerHTML = live(got) + doneLine({ secs: r.secs, tps: r.tps, out_tokens: r.tokens }, n);
     await loadChats();
     $('ctitle').textContent = chats.find((c) => c.id === chatId)?.title ?? 'Chat';
   } catch (err) {
@@ -401,7 +427,7 @@ $('say').onsubmit = async (e) => {
   clearInterval(lines);
   off();
   chatBusy = false;
-  $('send').disabled = !$('text').value.trim();
+  busyButton(false);
   scrollDown();
 };
 

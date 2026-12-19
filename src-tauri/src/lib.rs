@@ -11,6 +11,7 @@ mod tasks;
 mod relay;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
@@ -231,9 +232,18 @@ fn message(shared: &Shared, conversation_id: &str, role: &str, content: &str) ->
     })
 }
 
+// Set by the Stop button; chat_send clears it when a reply starts.
+static STOP: AtomicBool = AtomicBool::new(false);
+
 #[tauri::command]
-async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>) -> Result<Value, String> {
+fn chat_stop() {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>, think: Option<bool>) -> Result<Value, String> {
     let sent_ms = now_ms();
+    STOP.store(false, Ordering::SeqCst);
     let (port, api_key, model) = {
         let st = shared.state.lock().await;
         let s = st.server.as_ref().ok_or("Run a model first.")?;
@@ -255,10 +265,14 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
         chat::build_prompt(&st.list("memories"), agent.as_ref(), &messages_of(&st, &id), &model)
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
-    tauri::async_runtime::spawn(link::chat(port, api_key, json!({ "messages": prompt }), tx));
+    tauri::async_runtime::spawn(link::chat(port, api_key, json!({ "messages": prompt, "enable_thinking": think.unwrap_or(false), "n_predict": 1024, "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": -1 }), tx));
     let mut reply = String::new();
     let (mut tokens, mut first_ms) = (0usize, 0i64);
     while let Some(l) = rx.recv().await {
+        // Stop: leave the loop; dropping rx ends the stream, and the part already written is kept.
+        if STOP.load(Ordering::SeqCst) {
+            break;
+        }
         if let Some(e) = l["error"].as_str() {
             return Err(e.to_string());
         }
@@ -267,6 +281,7 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
                 first_ms = now_ms();
             }
             tokens += 1;
+            reply.push_str(t);
             let _ = app.emit("chat-token", json!({ "id": id, "token": t }));
         }
         if l["done"] == true {
@@ -493,7 +508,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![agent_list,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
+        .invoke_handler(tauri::generate_handler![agent_list, chat_stop,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.

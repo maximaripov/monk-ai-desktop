@@ -39,8 +39,6 @@ svg { display: block; }
 .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 0 24px 60px; text-align: center; }
 .empty h1 { font-size: 26px; font-weight: 600; margin: 6px 0 0; }
 .empty p { margin: 0; font-size: 15px; }
-.agents { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
-.agents .chip { padding: 5px 12px 5px 6px; font-size: 13.5px; }
 
 .u { align-self: flex-end; background: #3A3A3C; color: #F2F2F7; padding: 9px 14px; border-radius: 16px 16px 4px 16px; max-width: 70%; white-space: pre-wrap; font-size: 14.5px; }
 .a { display: flex; gap: 12px; align-items: flex-start; }
@@ -62,9 +60,20 @@ svg { display: block; }
 .think .spin { animation-duration: 1.5s; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.comp { display: flex; align-items: flex-end; gap: 10px; margin: 0 auto 14px; width: calc(100% - 48px); max-width: 740px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 10px 10px 10px 16px; box-shadow: 0 2px 10px #0000000d; }
+.comp { display: flex; flex-direction: column; gap: 4px; margin: 0 auto 14px; width: calc(100% - 48px); max-width: 740px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px #0000000d; }
 .comp textarea { flex: 1; border: 0; outline: 0; resize: none; background: none; color: var(--text); font: 15px/1.45 inherit; font-family: inherit; max-height: 200px; padding: 5px 0; }
 .sendb { width: 34px; height: 34px; flex: none; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; }
+/* The composer row, as on the phone: tool buttons on the left, Send or Stop on the right. */
+.crow { display: flex; align-items: center; gap: 2px; margin-left: -6px; }
+.crow .gap { flex: 1; }
+.ib { width: 34px; height: 34px; border: 0; border-radius: 50%; background: none; color: var(--muted); display: grid; place-items: center; }
+.ib:hover { background: var(--hover); }
+.ib.on { background: var(--accent); color: var(--on-accent); }
+.sendb.stop { background: var(--element); color: var(--text); }
+/* No scroll bars, as on the phone; lists still scroll with the wheel and the touchpad. */
+* { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
+.thought { color: var(--muted); font-size: 13.5px; border-left: 2px solid var(--line); padding-left: 10px; margin-bottom: 10px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
 .sendb:disabled { opacity: .35; cursor: default; }
 
 .face { position: relative; display: inline-block; flex: none; }
