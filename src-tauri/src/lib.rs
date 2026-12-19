@@ -8,6 +8,7 @@ mod store;
 mod imported;
 mod chat;
 mod tasks;
+mod relay;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,6 +35,9 @@ pub struct Shared {
     // Where the keys live; File means the OS secure store could not be used.
     pub key_source: keys::KeySource,
     vault: keys::OsVault,
+    // Away mode (relay.rs): what the relay connection is doing, and a nudge to reconnect with new settings or key.
+    pub relay_state: Mutex<String>,
+    pub relay_kick: tokio::sync::Notify,
     data_dir: PathBuf,
     resource_dir: PathBuf,
 }
@@ -166,6 +170,7 @@ async fn new_pairing(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), String
     let k = keys::new_key();
     keys::save(&shared.vault, "pairing", &shared.data_dir, &k);
     *shared.key.lock().await = k;
+    shared.relay_kick.notify_one();
     Ok(())
 }
 
@@ -283,10 +288,32 @@ fn commands_on(shared: tauri::State<'_, Arc<Shared>>) -> bool {
     tasks::commands_allowed(&shared.data_dir)
 }
 
+// A switch kept as a file that exists while it is on.
+fn flag(f: PathBuf, on: bool) -> Result<(), String> {
+    if on { std::fs::write(f, b"1") } else { std::fs::remove_file(f).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) }.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn set_commands(shared: tauri::State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
-    let f = shared.data_dir.join(tasks::COMMANDS_FILE);
-    if on { std::fs::write(f, b"1") } else { std::fs::remove_file(f).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) }.map_err(|e| e.to_string())
+    flag(shared.data_dir.join(tasks::COMMANDS_FILE), on)
+}
+
+// "Reach me away from home" and "Keep this computer awake while away mode is on" (Phase 4+5, Track A).
+#[tauri::command]
+async fn away_mode(shared: tauri::State<'_, Arc<Shared>>) -> Result<Value, String> {
+    Ok(json!({ "on": relay::away_on(&shared.data_dir), "awake": relay::awake_on(&shared.data_dir), "state": *shared.relay_state.lock().await }))
+}
+
+#[tauri::command]
+fn set_away(shared: tauri::State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
+    flag(shared.data_dir.join(relay::AWAY_FILE), on)?;
+    shared.relay_kick.notify_one();
+    Ok(())
+}
+
+#[tauri::command]
+fn set_awake(shared: tauri::State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
+    flag(shared.data_dir.join(relay::AWAKE_OFF_FILE), !on)
 }
 
 #[tauri::command]
@@ -326,11 +353,15 @@ pub fn run() {
                 replay: Mutex::new(link::Replay::default()),
                 state: Mutex::new(St { server: None, model_name: None, loading: false }),
                 link_error: Mutex::new(None),
+                relay_state: Mutex::new("off".into()),
+                relay_kick: tokio::sync::Notify::new(),
                 data_dir,
                 resource_dir,
             });
             app.manage(shared.clone());
             tauri::async_runtime::spawn(link::serve(shared.clone()));
+            tauri::async_runtime::spawn(relay::run(shared.clone()));
+            relay::keep_awake(shared.data_dir.clone());
             // "--model <file.gguf>" starts a model at launch (used for testing and shortcuts).
             let args: Vec<String> = std::env::args().collect();
             if let Some(path) = args.iter().position(|a| a == "--model").and_then(|i| args.get(i + 1)).cloned() {
@@ -348,7 +379,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands])
+        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.
@@ -359,4 +390,27 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    // A Shared for tests: in-memory store, nothing written to the OS key store.
+    pub fn shared(key: crypto::Key) -> Arc<Shared> {
+        let dir = std::env::temp_dir().join(format!("monk-shared-{}", keys::new_key()[0..6].iter().map(|b| format!("{b:02x}")).collect::<String>()));
+        Arc::new(Shared {
+            key: Mutex::new(key),
+            replay: Mutex::new(link::Replay::default()),
+            state: Mutex::new(St { server: None, model_name: None, loading: false }),
+            link_error: Mutex::new(None),
+            store: std::sync::Mutex::new(store::Store::open(std::path::Path::new(":memory:"), [5u8; 32]).unwrap()),
+            key_source: keys::KeySource::Os,
+            vault: keys::OsVault("Monk AI test"),
+            relay_state: Mutex::new("off".into()),
+            relay_kick: tokio::sync::Notify::new(),
+            data_dir: dir.clone(),
+            resource_dir: dir,
+        })
+    }
 }

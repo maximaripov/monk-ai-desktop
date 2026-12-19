@@ -49,11 +49,13 @@ fn deny() -> Response {
 }
 
 // Every line carries the request id (rid), so the phone can refuse replies replayed from another request.
+pub(crate) fn seal_line(key: &crypto::Key, rid: &str, mut v: Value) -> String {
+    v["rid"] = json!(rid);
+    crypto::seal(key, v.to_string().as_bytes())
+}
+
 fn lines(key: crypto::Key, rid: String, rx: tokio::sync::mpsc::Receiver<Value>) -> Response {
-    let stream = tokio_stream_from(rx).map(move |mut v| {
-        v["rid"] = json!(rid);
-        Ok::<_, std::convert::Infallible>(format!("{}\n", crypto::seal(&key, v.to_string().as_bytes())))
-    });
+    let stream = tokio_stream_from(rx).map(move |v| Ok::<_, std::convert::Infallible>(format!("{}\n", seal_line(&key, &rid, v))));
     Response::builder().header("content-type", "text/plain").header("cache-control", "no-store").body(Body::from_stream(stream)).unwrap()
 }
 
@@ -62,12 +64,21 @@ fn tokio_stream_from(mut rx: tokio::sync::mpsc::Receiver<Value>) -> impl futures
 }
 
 async fn handle(State(shared): State<Arc<Shared>>, body: String) -> Response {
+    match answer(&shared, &body).await {
+        Some((key, rid, rx)) => lines(key, rid, rx),
+        None => deny(),
+    }
+}
+
+// One sealed request, from the home network or the relay (relay.rs): the key, the request id and the reply lines,
+// or None when it does not open under the key, is old or replayed, or names no known op.
+pub(crate) async fn answer(shared: &Arc<Shared>, body: &str) -> Option<(crypto::Key, String, tokio::sync::mpsc::Receiver<Value>)> {
     let key = *shared.key.lock().await;
-    let Some(plain) = crypto::open(&key, &body) else { return deny() };
-    let Ok(req) = serde_json::from_slice::<Value>(&plain) else { return deny() };
+    let plain = crypto::open(&key, body)?;
+    let req = serde_json::from_slice::<Value>(&plain).ok()?;
     let (id, t) = (req["id"].as_str().unwrap_or(""), req["t"].as_i64().unwrap_or(0));
     if !shared.replay.lock().await.fresh(id, t, now_ms()) {
-        return deny();
+        return None;
     }
     let (tx, rx) = tokio::sync::mpsc::channel::<Value>(64);
     match req["op"].as_str() {
@@ -79,7 +90,7 @@ async fn handle(State(shared): State<Arc<Shared>>, body: String) -> Response {
             let target = shared.state.lock().await.server.as_ref().map(|s| (s.port, s.api_key.clone()));
             let Some((port, api_key)) = target else {
                 let _ = tx.try_send(json!({ "error": "No model is running on the computer." }));
-                return lines(key, id.to_string(), rx);
+                return Some((key, id.to_string(), rx));
             };
             let body = req["body"].clone();
             tokio::spawn(chat(port, api_key, body, tx));
@@ -102,9 +113,9 @@ async fn handle(State(shared): State<Arc<Shared>>, body: String) -> Response {
                 let _ = tx.send(out).await;
             });
         }
-        _ => return deny(),
+        _ => return None,
     }
-    lines(key, id.to_string(), rx)
+    Some((key, id.to_string(), rx))
 }
 
 // Plan 7b sync ops; the phone's src/sync/sync.ts speaks the same format. Every answer names the store id.

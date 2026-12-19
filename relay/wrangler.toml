@@ -1,0 +1,16 @@
+# Monk AI relay. Deploy only with the owner's OK: npx wrangler deploy (from this folder).
+name = "monk-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# No request logs or traces are kept by Cloudflare for this Worker; the code itself logs nothing.
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

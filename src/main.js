@@ -224,7 +224,31 @@ $('autostart').onchange = async (e) => {
   e.target.checked = await invoke('autostart');
 };
 
+// Away from home (relay): what the connection is doing, in words.
+const AWAY_STATES = {
+  off: 'Off. Your phone reaches this computer only on the same Wi-Fi.',
+  'not-set-up': 'The relay is not set up in this version.',
+  connecting: 'Connecting to the relay…',
+  connected: 'Connected. Your phone can reach this computer from anywhere.',
+};
+async function showAway() {
+  const a = await invoke('away_mode');
+  $('away').checked = a.on;
+  $('awake').checked = a.awake;
+  $('awake').disabled = !a.on;
+  $('away-state').textContent = AWAY_STATES[a.state] ?? "Can't reach the relay right now. Trying again soon.";
+}
+$('away').onchange = async (e) => {
+  await invoke('set_away', { on: e.target.checked });
+  showAway();
+};
+$('awake').onchange = async (e) => {
+  await invoke('set_awake', { on: e.target.checked });
+  showAway();
+};
+
 (async () => {
+  showAway();
   loadChats();
   showVault();
   $('commands').checked = await invoke('commands_on');
@@ -235,5 +259,7 @@ $('autostart').onchange = async (e) => {
   else refresh();
 })();
 setInterval(refresh, 3000);
+// The relay connects in the background, so its line updates too.
+setInterval(showAway, 3000);
 // Chats from the phone arrive with its syncs.
 setInterval(() => !chatBusy && loadChats(), 15000);

@@ -1,0 +1,15 @@
+{
+  "name": "monk-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/protocol.test.js",
+    "dev": "wrangler dev --port 8787",
+    "e2e": "node test/e2e.mjs"
+  },
+  "devDependencies": {
+    "tweetnacl": "^1.0.3",
+    "wrangler": "^4",
+    "ws": "^8"
+  }
+}
