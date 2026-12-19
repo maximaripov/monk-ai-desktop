@@ -19,9 +19,9 @@ use crate::{Shared, crypto::Key};
 
 pub const AWAY_FILE: &str = "away-on";
 pub const AWAKE_OFF_FILE: &str = "awake-off";
-// The deployed Worker's address, set at deploy (needs the owner's OK). MONK_RELAY_URL overrides it, for example
+// The deployed Worker (deployed 2026-12-19 on the owner's OK). MONK_RELAY_URL overrides it, for example
 // http://127.0.0.1:8787 under `wrangler dev`.
-const RELAY_URL: &str = "";
+const RELAY_URL: &str = "https://monk-relay.arkanumdata.workers.dev";
 const PIECE: usize = 256 * 1024;
 const MAX_BODY: usize = 16 * 1024 * 1024;
 

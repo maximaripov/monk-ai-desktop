@@ -48,6 +48,14 @@
       </section>
 
       <section>
+        <h2>Away from home</h2>
+        <label><input type="checkbox" id="away" /> Reach me away from home</label>
+        <p class="muted">Your phone can use this computer on mobile data or other Wi-Fi. Messages go through the Monk relay, still encrypted with your pairing key, so the relay cannot read them.</p>
+        <label class="sub"><input type="checkbox" id="awake" /> Keep this computer awake while away mode is on</label>
+        <p id="away-state" class="muted"></p>
+      </section>
+
+      <section>
         <h2>Your data on this computer</h2>
         <p class="muted">Your paired phone keeps its chats, memories, notes, reminders and agents in step with this computer, encrypted. This copy is also your backup: a new phone that pairs gets everything back.</p>
         <p id="keyfile" class="muted hidden">This computer's secure key store could not be used, so the keys are kept in a file in Monk AI's data folder, readable only by you.</p>
