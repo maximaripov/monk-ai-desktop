@@ -276,7 +276,7 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
     // out_tokens and tps are the phone's own message columns, so they sync; secs (time to the first word) stays here.
     let tps = chat::stats(tokens, first_ms, now_ms());
     let secs = if tokens > 0 { ((first_ms - sent_ms) / 1000).max(1) } else { 0 };
-    let mut m = message(&shared, &id, "assistant", reply.trim())?;
+    let mut m = message(&shared, &id, "assistant", chat::answer(&reply))?;
     m.data["out_tokens"] = json!(tokens);
     m.data["tps"] = json!(tps);
     m.data["secs"] = json!(secs);

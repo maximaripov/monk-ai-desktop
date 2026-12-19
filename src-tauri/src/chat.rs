@@ -85,6 +85,18 @@ pub fn next_created_at(now: i64, history: &[crate::store::Record]) -> i64 {
     now.max(last.saturating_add(1))
 }
 
+// The answer without a reasoning model's "<think>…</think>" block, as the phone's splitThinking does:
+// a lone "</think>" also ends the thought, and an unclosed block has no answer yet.
+pub fn answer(text: &str) -> &str {
+    if let Some(i) = text.find("</think>") {
+        return text[i + "</think>".len()..].trim();
+    }
+    if text.trim_start().starts_with("<think>") {
+        return "";
+    }
+    text.trim()
+}
+
 // Speed under a reply, as the phone counts it: tokens over the time since the first token, to one decimal.
 pub fn stats(tokens: usize, first_ms: i64, end_ms: i64) -> f64 {
     let ms = end_ms - first_ms;
@@ -94,6 +106,14 @@ pub fn stats(tokens: usize, first_ms: i64, end_ms: i64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answer_drops_the_think_block() {
+        assert_eq!(answer("<think>\n\n</think>\n\nprint(1)"), "print(1)");
+        assert_eq!(answer("weighing it</think> 4"), "4");
+        assert_eq!(answer("<think>still going"), "");
+        assert_eq!(answer(" plain "), "plain");
+    }
 
     #[test]
     fn speed_is_tokens_over_time_since_the_first_token() {
