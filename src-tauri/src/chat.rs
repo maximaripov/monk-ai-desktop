@@ -85,9 +85,21 @@ pub fn next_created_at(now: i64, history: &[crate::store::Record]) -> i64 {
     now.max(last.saturating_add(1))
 }
 
+// Speed under a reply, as the phone counts it: tokens over the time since the first token, to one decimal.
+pub fn stats(tokens: usize, first_ms: i64, end_ms: i64) -> f64 {
+    let ms = end_ms - first_ms;
+    if ms <= 0 { 0.0 } else { (tokens as f64 * 10_000.0 / ms as f64).round() / 10.0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speed_is_tokens_over_time_since_the_first_token() {
+        assert_eq!(stats(48, 1000, 3000), 24.0);
+        assert_eq!(stats(5, 1000, 1000), 0.0);
+    }
 
     fn rec(table: &str, id: &str, deleted: u8, data: Value) -> Record {
         Record { table: table.into(), id: id.into(), updated_at: 1, deleted, data }

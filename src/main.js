@@ -1,60 +1,122 @@
+import { face } from './face.js';
+
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const { open } = window.__TAURI__.dialog;
 const $ = (id) => document.getElementById(id);
 const gb = (b) => `${(b / 1e9).toFixed(1)} GB`;
-let busy = false;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// ---------- icons and the C87 mark ----------
+const svg = (d, s = 17) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICONS = {
+  pen: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>'),
+  search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 15),
+  // A real gear (owner, 2026-12-19: not a sun).
+  gear: svg('<path d="M10.3 3h3.4l.5 2.4 1.8.8 2.1-1.3 2.4 2.4-1.3 2.1.8 1.8 2.4.5v3.4l-2.4.5-.8 1.8 1.3 2.1-2.4 2.4-2.1-1.3-1.8.8-.5 2.4h-3.4l-.5-2.4-1.8-.8-2.1 1.3-2.4-2.4 1.3-2.1-.8-1.8L3 13.7v-3.4l2.4-.5.8-1.8-1.3-2.1 2.4-2.4 2.1 1.3 1.8-.8z"/><circle cx="12" cy="12" r="3"/>'),
+  back: svg('<path d="M15 5l-7 7 7 7"/>'),
+  cpu: svg('<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>'),
+  power: svg('<path d="M12 3v8"/><path d="M6.3 7a8 8 0 1 0 11.4 0"/>'),
+  phone: svg('<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>'),
+  cloud: svg('<path d="M7 18h10a4 4 0 0 0 .6-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18z"/>'),
+  folder: svg('<path d="M4 5h6l2 2h8v12H4z"/>'),
+  term: svg('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 10l3 2.5L7 15M12 15h5"/>'),
+  data: svg('<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/>'),
+  send: svg('<path d="M12 19V5M5 12l7-7 7 7"/>'),
+  chev: svg('<path d="M6 9l6 6 6-6"/>', 14),
+};
+const mark = (s) => `<svg width="${s}" height="${s}" viewBox="0 0 100 100" overflow="visible" aria-hidden="true"><g transform="translate(50 50) scale(1.12) translate(-50 -50)" fill="none" stroke="currentColor" stroke-width="6.31" stroke-linecap="round" stroke-linejoin="round"><path d="M 70.31 65.17 L 58.09 50.00 L 66.27 31.43"/><path d="M 26.70 60.01 L 45.95 57.01 L 57.94 73.38"/><path d="M 52.98 24.82 L 45.95 42.99 L 25.78 45.19"/></g></svg>`;
+for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = ICONS[el.dataset.icon];
+for (const el of document.querySelectorAll('[data-mark]')) el.innerHTML = mark(Number(el.dataset.mark));
+
+// Maker logo for a model name (same files as the phone's model list).
+const LOGOS = [[/qwen/i, 'qwen-color'], [/llama/i, 'meta-color'], [/gemma/i, 'gemma-color'], [/deepseek/i, 'deepseek-color'], [/phi/i, 'microsoft-color'], [/smol/i, 'huggingface-color'], [/lfm/i, 'liquid']];
+function logo(name, sm = false) {
+  const hit = LOGOS.find(([re]) => re.test(name ?? ''));
+  return hit ? `<span class="logo${sm ? ' sm' : ''}"><img src="logos/${hit[1]}.svg" alt=""></span>` : `<span class="logo${sm ? ' sm' : ''}">${mark(sm ? 13 : 20).replace('currentColor', '#111')}</span>`;
+}
+
+// ---------- in-app confirm (replaces window.confirm) ----------
+function ask(title, body, yes) {
+  $('modal-title').textContent = title;
+  $('modal-body').textContent = body;
+  $('modal-yes').textContent = yes;
+  $('modal').classList.remove('hidden');
+  return new Promise((done) => {
+    const close = (v) => { $('modal').classList.add('hidden'); done(v); };
+    $('modal-yes').onclick = () => close(true);
+    $('modal-no').onclick = () => close(false);
+  });
+}
+addEventListener('keydown', (e) => e.key === 'Escape' && !$('modal').classList.contains('hidden') && $('modal-no').click());
+
+// ---------- views ----------
+function showChats() {
+  $('side-set').classList.add('hidden');
+  $('m-set').classList.add('hidden');
+  $('side-chats').classList.remove('hidden');
+  $('m-chat').classList.remove('hidden');
+}
+function showPage(k) {
+  $('side-chats').classList.add('hidden');
+  $('m-chat').classList.add('hidden');
+  $('side-set').classList.remove('hidden');
+  $('m-set').classList.remove('hidden');
+  for (const p of document.querySelectorAll('.page')) p.classList.toggle('hidden', p.id !== `p-${k}`);
+  for (const b of document.querySelectorAll('[data-page]')) b.classList.toggle('sel', b.dataset.page === k);
+}
+$('settings').onclick = () => showPage('model');
+$('backchats').onclick = showChats;
+for (const b of document.querySelectorAll('[data-page]')) b.onclick = () => showPage(b.dataset.page);
+
+// ---------- model ----------
+let busy = false;
 function note(text) {
-  $('note').textContent = text ?? '';
+  $('note').textContent = text || 'Any GGUF file works. Bigger models answer better and need more memory.';
+}
+function modelRow(name, sub, buttons) {
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.innerHTML = `<div class="ml">${logo(name)}<div class="rt"><b>${esc(name)}</b><span>${esc(sub)}</span></div></div>`;
+  row.append(...buttons);
+  return row;
+}
+function button(text, ghost, onclick, disabled) {
+  const b = document.createElement('button');
+  b.className = ghost ? 'btn ghost' : 'btn';
+  b.textContent = text;
+  b.disabled = !!disabled;
+  b.onclick = onclick;
+  return b;
 }
 
 async function refresh() {
   const s = await invoke('status');
-  $('model').textContent = s.loading ? 'Loading the model…' : s.model ? `Running: ${s.model}` : 'No model running.';
+  $('running').innerHTML = s.loading
+    ? `${logo('')}<div class="rt"><b>Loading the model…</b></div>`
+    : s.model
+      ? `${logo(s.model)}<div class="rt"><b>${esc(s.model)}</b><span>Running on this computer</span></div><span class="pill good">Running</span>`
+      : '<div class="rt"><b>No model running.</b><span>Run one below so you can chat here and your phone can use it.</span></div>';
   $('stop').disabled = !s.running;
+  $('sb-model').innerHTML = s.loading ? '<i class="dot wait"></i>Loading the model…' : s.model ? `<i class="dot"></i>${esc(s.model)} running` : '<i class="dot off"></i>No model running';
   $('addr').textContent = s.linkError ?? `This computer: ${s.ip}, port ${s.port}. If Windows asks, allow Monk AI on private networks.`;
   $('qr').innerHTML = s.qr;
   $('keyfile').classList.toggle('hidden', !s.keyFile);
-  const list = $('models');
-  list.replaceChildren(
-    ...s.models.map((m) => {
-      const row = document.createElement('div');
-      row.className = 'model';
-      const name = document.createElement('span');
-      name.textContent = m.name + (s.model === m.name ? ' · running' : '');
-      const btn = document.createElement('button');
-      btn.className = 'plain';
-      btn.textContent = m.downloaded ? 'Run' : 'Download';
-      btn.disabled = busy || s.loading || s.model === m.name;
-      btn.onclick = () => (m.downloaded ? run(m) : get(m));
-      row.append(name, btn);
-      return row;
-    }),
+  const off = busy || s.loading;
+  $('models').replaceChildren(
+    ...s.models.map((m) => modelRow(m.name, m.downloaded ? 'On this computer' : 'Not downloaded yet', [
+      button(s.model === m.name ? 'Running' : m.downloaded ? 'Run' : 'Download', s.model === m.name, () => (m.downloaded ? run(m) : get(m)), off || s.model === m.name),
+    ])),
     // Imported models: the app remembers where the file is; Remove only takes it off this list.
     ...s.imported.map((m) => {
-      const row = document.createElement('div');
-      row.className = 'model';
-      const name = document.createElement('span');
-      name.textContent = `${m.name} · imported${m.exists ? '' : ' · File not found'}${s.model === m.name ? ' · running' : ''}`;
-      name.title = m.path;
-      const btns = document.createElement('span');
-      const go = document.createElement('button');
-      go.className = 'plain';
-      go.textContent = 'Run';
-      go.disabled = busy || s.loading || !m.exists || s.model === m.name;
-      go.onclick = () => start(m.path, m.name);
-      const rm = document.createElement('button');
-      rm.className = 'plain';
-      rm.textContent = 'Remove';
-      rm.onclick = async () => {
+      const rm = button('Remove', true, async () => {
         await invoke('remove_import', { path: m.path });
         // A removed model no longer starts by itself at the next launch.
         if (JSON.parse(localStorage.getItem(LAST) ?? 'null')?.path === m.path) localStorage.removeItem(LAST);
         refresh();
-      };
-      btns.append(go, rm);
-      row.append(name, btns);
+      });
+      const row = modelRow(m.name, `Imported${m.exists ? '' : ' · File not found'}`, [button(s.model === m.name ? 'Running' : 'Run', s.model === m.name, () => start(m.path, m.name), off || !m.exists || s.model === m.name), rm]);
+      row.title = m.path;
       return row;
     }),
   );
@@ -78,11 +140,9 @@ async function start(path, name) {
   busy = false;
   refresh();
 }
-
 async function run(m) {
   start(await invoke('model_path', { id: m.id }), m.name);
 }
-
 async function get(m) {
   busy = true;
   refresh();
@@ -97,7 +157,6 @@ async function get(m) {
   busy = false;
   refresh();
 }
-
 listen('download', (e) => note(`Downloading… ${gb(e.payload.got)}${e.payload.total ? ` of ${gb(e.payload.total)}` : ''}`));
 
 $('pick').onclick = async () => {
@@ -114,76 +173,245 @@ $('stop').onclick = async () => {
   await invoke('stop_model');
   refresh();
 };
+
+// ---------- pairing ----------
 $('show').onclick = () => {
   const hidden = $('qr').classList.toggle('hidden');
   $('show').textContent = hidden ? 'Show pairing code' : 'Hide pairing code';
 };
 $('repair').onclick = async () => {
-  if (!confirm('Make a new code? Phones paired with the old code stop working until you pair them again.')) return;
+  if (!(await ask('Make a new code?', 'Phones paired with the old code stop working until you pair them again.', 'Make new code'))) return;
   await invoke('new_pairing');
   refresh();
 };
 
-// Plan 7b chat window.
+// ---------- agents ----------
+let agents = [];
+let agentId = null; // the agent of the open chat, or of the next new chat
+const agentOf = (id) => agents.find((a) => a.id === id) ?? null;
+// A chat whose agent was deleted on the phone shows as plain Monk AI.
+const avatar = (id, size) => {
+  const a = agentOf(id);
+  return a ? face(a, size) : `<span class="mark cm">${mark(size - 4)}</span>`;
+};
+
+async function loadAgents() {
+  const next = await invoke('agent_list');
+  // Redraw only on a change, so faces do not restart their motion every sync.
+  if (JSON.stringify(next) === JSON.stringify(agents)) return;
+  agents = next;
+  updateWho();
+}
+
+function updateWho() {
+  const a = agentOf(agentId);
+  $('who').innerHTML = `${a ? face(a, 22) : `<span class="mark cm">${mark(18)}</span>`}<span>${esc(a ? a.name : 'Monk AI')}</span>${ICONS.chev}`;
+  $('text').placeholder = `Message ${a ? a.name : 'Monk AI'}`;
+  if (!chatId) showEmpty();
+}
+
+function showEmpty() {
+  const a = agentOf(agentId);
+  $('empty').classList.remove('hidden');
+  // Plain Monk AI: the C87 mark spins on the empty chat (owner, 2026-12-19).
+  $('hello-face').innerHTML = a ? face(a, 64) : `<span class="mark spin">${mark(54)}</span>`;
+  $('hello').textContent = a ? `${a.name} is ready.` : greeting();
+  $('hello-sub').textContent = a ? 'This chat uses its instructions and its own memories.' : "Your phone's memories and agents are here too.";
+  $('agentstrip').innerHTML = [{ id: null, name: 'Monk AI' }, ...agents]
+    .map((x) => `<button class="chip${x.id === agentId ? ' on' : ''}" data-agent="${esc(x.id ?? '')}">${x.id ? face(x, 22) : `<span class="mark cm">${mark(18)}</span>`}<span>${esc(x.name)}</span></button>`)
+    .join('');
+  for (const b of $('agentstrip').querySelectorAll('[data-agent]')) b.onclick = () => pickAgent(b.dataset.agent || null);
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? 'Still up? The candles are lit.' : h < 12 ? 'Good morning. The candles are lit.' : h < 18 ? 'Good afternoon. The candles are lit.' : 'Good evening. The candles are lit.';
+}
+
+// Switching agent starts a new chat with that agent, as on the phone: a chat keeps the agent it began with.
+function pickAgent(id) {
+  $('whomenu').classList.add('hidden');
+  agentId = id;
+  openChat(null);
+}
+
+$('who').onclick = (e) => {
+  e.stopPropagation();
+  const m = $('whomenu');
+  m.innerHTML =
+    '<div class="sec">Start a chat with</div>' +
+    [{ id: null, name: 'Monk AI' }, ...agents]
+      .map((x) => `<button class="nb${x.id === agentId ? ' on' : ''}" role="menuitem" data-agent="${esc(x.id ?? '')}">${x.id ? face(x, 22) : `<span class="mark cm">${mark(18)}</span>`}<span class="tt">${esc(x.name)}</span></button>`)
+      .join('');
+  for (const b of m.querySelectorAll('[data-agent]')) b.onclick = () => pickAgent(b.dataset.agent || null);
+  m.classList.toggle('hidden');
+};
+addEventListener('click', (e) => !$('whomenu').contains(e.target) && $('whomenu').classList.add('hidden'));
+
+// ---------- chat ----------
 let chatId = null;
 let chatBusy = false;
+let chats = [];
 
-function bubble(role, text) {
+// The line under a reply. "Sat with it" is one of several (owner, 2026-12-19); the pick follows the reply, so it stays put.
+const DONE = ['Sat with it for', 'Let it steep for', 'Folded it in thirds in', 'Walked the cloister for', 'Counted the beads for', 'Mulled it over by candlelight for', 'Consulted the inner monk for', 'Brewed it for'];
+function doneLine(m, n) {
+  const parts = [];
+  // Picked from the chat id and the reply's place in it, so each chat starts on a different phrase.
+  let h = n;
+  for (const ch of chatId ?? '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  if (m.secs) parts.push(`${DONE[h % DONE.length]} ${m.secs} ${m.secs === 1 ? 'second' : 'seconds'}`);
+  if (m.tps) parts.push(`<b>${m.tps} tok/s</b>`);
+  if (m.out_tokens) parts.push(`${m.out_tokens} ${m.out_tokens === 1 ? 'token' : 'tokens'}`);
+  return parts.length ? `<div class="stats">${parts.join(' · ')}</div>` : '';
+}
+const THINKING = ['Folding it in thirds…', 'Consulting the inner monk…', 'Walking the cloister…', 'Counting the beads…', 'Letting it steep…', 'No cloud, just thought…', 'Checking your notebook…', 'Gathering thoughts…', 'Choosing each word…'];
+
+// Answers read like a document (Phase 3 on the phone): paragraphs, headings, lists, bold and code. Text is escaped first.
+function doc(text) {
+  const inline = (s) => s.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  const out = [];
+  let list = null;
+  const flush = () => { if (list) { out.push(`<${list.tag}>${list.items.join('')}</${list.tag}>`); list = null; } };
+  // Thinking models (Qwen3, DeepSeek R1) wrap their reasoning in <think>; the answer is what follows.
+  const blocks = esc(String(text).replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim()).split(/```/);
+  blocks.forEach((b, i) => {
+    if (i % 2) { flush(); out.push(`<pre><code>${b.replace(/^\w*\n/, '')}</code></pre>`); return; }
+    let para = [];
+    const endPara = () => { if (para.length) { out.push(`<p>${inline(para.join('<br>'))}</p>`); para = []; } };
+    for (const line of b.split('\n')) {
+      const h = line.match(/^#{1,6}\s+(.*)/);
+      const li = line.match(/^\s*(?:[-*•]|(\d+)[.)])\s+(.*)/);
+      if (h) { endPara(); flush(); out.push(`<h3>${inline(h[1])}</h3>`); }
+      else if (li) { endPara(); const tag = li[1] ? 'ol' : 'ul'; if (list?.tag !== tag) { flush(); list = { tag, items: [] }; } list.items.push(`<li>${inline(li[2])}</li>`); }
+      else if (!line.trim()) { endPara(); flush(); }
+      else { flush(); para.push(line); }
+    }
+    endPara();
+    flush();
+  });
+  return out.join('');
+}
+
+function scrollDown() {
+  $('scroll').scrollTop = $('scroll').scrollHeight;
+}
+function addUser(text) {
   const d = document.createElement('div');
-  d.className = `msg ${role}`;
+  d.className = 'u';
   d.textContent = text;
   $('log').append(d);
-  $('log').scrollTop = $('log').scrollHeight;
+}
+function addAnswer(m, n) {
+  const d = document.createElement('div');
+  d.className = 'a';
+  d.innerHTML = `<span class="who">${avatar(agentId, 26)}</span><div class="doc">${doc(m.content)}${doneLine(m, n)}</div>`;
+  $('log').append(d);
   return d;
 }
 
-async function loadChats() {
-  const list = await invoke('chat_list');
-  const sel = $('chats');
-  sel.replaceChildren(new Option('New chat', ''), ...list.map((c) => new Option(c.title, c.id)));
-  sel.value = chatId ?? '';
+function dayOf(ms) {
+  const d = new Date(ms), now = new Date();
+  const days = Math.floor((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+  return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'This week' : days < 31 ? 'This month' : 'Earlier';
 }
+
+function drawChats() {
+  const q = $('search').value.trim().toLowerCase();
+  const list = $('chatlist');
+  list.replaceChildren();
+  let last = '';
+  for (const c of chats.filter((c) => !q || c.title.toLowerCase().includes(q))) {
+    const day = dayOf(c.updated_at);
+    if (day !== last) {
+      list.insertAdjacentHTML('beforeend', `<div class="sec">${day}</div>`);
+      last = day;
+    }
+    const b = document.createElement('button');
+    b.className = `nb${c.id === chatId ? ' sel' : ''}`;
+    b.innerHTML = `${avatar(c.assistant_id, 22)}<span class="tt">${esc(c.title)}</span>`;
+    b.onclick = () => openChat(c.id);
+    list.append(b);
+  }
+}
+async function loadChats() {
+  chats = await invoke('chat_list');
+  drawChats();
+}
+$('search').oninput = drawChats;
 
 async function openChat(id) {
   chatId = id || null;
   $('log').replaceChildren();
-  if (chatId) for (const m of await invoke('chat_open', { id: chatId })) bubble(m.role, m.content);
+  if (chatId) agentId = chats.find((c) => c.id === chatId)?.assistant_id ?? null;
+  $('ctitle').textContent = chatId ? (chats.find((c) => c.id === chatId)?.title ?? 'Chat') : 'New chat';
+  updateWho();
+  drawChats();
+  if (!chatId) return;
+  $('empty').classList.add('hidden');
+  const msgs = await invoke('chat_open', { id: chatId });
+  msgs.forEach((m, i) => (m.role === 'user' ? addUser(m.content) : addAnswer(m, i)));
+  scrollDown();
 }
+$('newchat').onclick = () => { agentId = null; openChat(null); };
 
-$('chats').onchange = (e) => openChat(e.target.value);
+const grow = () => { $('text').style.height = 'auto'; $('text').style.height = `${$('text').scrollHeight}px`; };
+$('text').oninput = () => { grow(); $('send').disabled = !$('text').value.trim() || chatBusy; };
+$('text').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('say').requestSubmit(); } };
+
 $('say').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('text').value.trim();
   if (!text || chatBusy) return;
   chatBusy = true;
   $('send').disabled = true;
-  $('chatnote').textContent = '';
+  $('empty').classList.add('hidden');
+  for (const el of $('log').querySelectorAll('.err')) el.remove();
   $('text').value = '';
-  bubble('user', text);
-  const reply = bubble('assistant', '…');
+  grow();
+  addUser(text);
+  const n = $('log').children.length;
+  const reply = addAnswer({ content: '' }, n);
+  const body = reply.querySelector('.doc');
+  body.innerHTML = `<div class="think"><span class="mark spin">${mark(20)}</span><span class="shim">${THINKING[Math.floor(Math.random() * THINKING.length)]}</span></div>`;
+  let k = 0;
+  const lines = setInterval(() => { const s = body.querySelector('.shim'); if (s) s.textContent = THINKING[++k % THINKING.length]; }, 1800);
+  scrollDown();
   let got = '';
   const off = await listen('chat-token', (ev) => {
     got += ev.payload.token;
-    reply.textContent = got;
-    $('log').scrollTop = $('log').scrollHeight;
+    body.innerHTML = doc(got);
+    scrollDown();
   });
   try {
-    chatId = await invoke('chat_send', { conversationId: chatId, text });
+    const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId });
+    chatId = r.id;
+    body.innerHTML = doc(got) + doneLine({ secs: r.secs, tps: r.tps, out_tokens: r.tokens }, n);
     await loadChats();
+    $('ctitle').textContent = chats.find((c) => c.id === chatId)?.title ?? 'Chat';
   } catch (err) {
+    // The message was not answered: give the text back so nothing typed is lost.
     reply.remove();
-    $('chatnote').textContent = String(err);
+    $('log').lastElementChild?.remove();
+    $('text').value = text;
+    grow();
+    $('log').insertAdjacentHTML('beforeend', `<div class="err">${esc(String(err))}</div>`);
+    if (!$('log').querySelector('.u')) showEmpty();
   }
+  clearInterval(lines);
   off();
   chatBusy = false;
-  $('send').disabled = false;
+  $('send').disabled = !$('text').value.trim();
+  scrollDown();
 };
 
+// ---------- settings switches ----------
 $('wipe').onclick = async () => {
-  if (!confirm('Delete the copy of your Monk AI data on this computer? A paired phone puts it back at its next sync; unpair first to stop that.')) return;
+  if (!(await ask('Delete synced data?', 'This deletes the copy of your Monk AI data on this computer. A paired phone puts it back at its next sync; unpair first to stop that.', 'Delete'))) return;
   await invoke('wipe_synced');
-  await openChat('');
+  await openChat(null);
   await loadChats();
+  await loadAgents();
 };
 
 async function showVault() {
@@ -197,7 +425,8 @@ $('vault-pick').onclick = async () => {
   try {
     await invoke('set_vault', { path });
   } catch (err) {
-    note(String(err));
+    $('vault-path').textContent = String(err);
+    return;
   }
   showVault();
 };
@@ -209,34 +438,31 @@ $('vault-clear').onclick = async () => {
 $('commands').onchange = async (e) => {
   try {
     await invoke('set_commands', { on: e.target.checked });
-  } catch (err) {
-    note(String(err));
-  }
+  } catch {}
   e.target.checked = await invoke('commands_on');
 };
-
 $('autostart').onchange = async (e) => {
   try {
     await invoke('set_autostart', { on: e.target.checked });
-  } catch (err) {
-    note(String(err));
-  }
+  } catch {}
   e.target.checked = await invoke('autostart');
 };
 
 // Away from home (relay): what the connection is doing, in words.
 const AWAY_STATES = {
-  off: 'Off. Your phone reaches this computer only on the same Wi-Fi.',
-  'not-set-up': 'The relay is not set up in this version.',
-  connecting: 'Connecting to the relay…',
-  connected: 'Connected. Your phone can reach this computer from anywhere.',
+  off: ['off', 'Off. Your phone reaches this computer only on the same Wi-Fi.'],
+  'not-set-up': ['off', 'The relay is not set up in this version.'],
+  connecting: ['wait', 'Connecting to the relay…'],
+  connected: ['', 'Connected. Your phone can reach this computer from anywhere.'],
 };
 async function showAway() {
   const a = await invoke('away_mode');
   $('away').checked = a.on;
   $('awake').checked = a.awake;
   $('awake').disabled = !a.on;
-  $('away-state').textContent = AWAY_STATES[a.state] ?? "Can't reach the relay right now. Trying again soon.";
+  const [dot, words] = AWAY_STATES[a.state] ?? ['wait', "Can't reach the relay right now. Trying again soon."];
+  $('away-state').innerHTML = `<i class="dot ${dot}"></i> ${words}`;
+  $('sb-away').innerHTML = `${ICONS.cloud.replace(/width="17" height="17"/, 'width="13" height="13"')} Away ${a.on ? 'on' : 'off'}`;
 }
 $('away').onchange = async (e) => {
   await invoke('set_away', { on: e.target.checked });
@@ -246,11 +472,16 @@ $('awake').onchange = async (e) => {
   await invoke('set_awake', { on: e.target.checked });
   showAway();
 };
+// The tray menu can switch away mode too.
+listen('away-changed', showAway);
 
 (async () => {
   showAway();
-  loadChats();
   showVault();
+  await loadAgents();
+  await loadChats();
+  showEmpty();
+  $('send').disabled = true;
   $('commands').checked = await invoke('commands_on');
   $('autostart').checked = await invoke('autostart');
   const s = await invoke('status');
@@ -261,5 +492,5 @@ $('awake').onchange = async (e) => {
 setInterval(refresh, 3000);
 // The relay connects in the background, so its line updates too.
 setInterval(showAway, 3000);
-// Chats from the phone arrive with its syncs.
-setInterval(() => !chatBusy && loadChats(), 15000);
+// Chats and agents from the phone arrive with its syncs.
+setInterval(() => !chatBusy && (loadChats(), loadAgents()), 15000);

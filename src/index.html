@@ -8,76 +8,123 @@
     <script type="module" src="/main.js" defer></script>
   </head>
   <body>
-    <main>
-      <h1><picture><source srcset="wordmark-paper.png" media="(prefers-color-scheme: dark)" /><img src="wordmark-ink.png" alt="Monk AI" width="96" height="96" /></picture></h1>
-      <p class="muted">Runs a bigger model on this computer. Your paired phone uses it on the same Wi-Fi, encrypted end to end.</p>
-
-      <section>
-        <h2>Chat</h2>
-        <p class="muted">Talk to Monk AI here. It knows the memories and agents from your phone, and these chats show up on your phone too.</p>
-        <div class="row">
-          <select id="chats"><option value="">New chat</option></select>
+    <!-- Design Phase 4 (approved 2026-12-19): chats on the left, the chat like the phone, Settings as grouped pages. -->
+    <div class="app">
+      <nav class="side" id="side-chats" aria-label="Chats">
+        <div class="brand"><span class="mark" data-mark="22"></span>Monk AI</div>
+        <button class="nb" id="newchat"><span class="ic" data-icon="pen"></span><span class="tt">New chat</span></button>
+        <label class="srch"><span data-icon="search"></span><input id="search" placeholder="Search chats" autocomplete="off" /></label>
+        <div class="list" id="chatlist"></div>
+        <button class="nb" id="settings"><span class="ic" data-icon="gear"></span><span class="tt">Settings</span></button>
+      </nav>
+      <nav class="side hidden" id="side-set" aria-label="Settings">
+        <button class="nb" id="backchats"><span class="ic" data-icon="back"></span><span class="tt">Back to chats</span></button>
+        <div class="brand">Settings</div>
+        <div class="list">
+          <div class="sec">This computer</div>
+          <button class="nb" data-page="model"><span class="ic" data-icon="cpu"></span><span class="tt">Model</span></button>
+          <button class="nb" data-page="start"><span class="ic" data-icon="power"></span><span class="tt">Start and close</span></button>
+          <div class="sec">Your phone</div>
+          <button class="nb" data-page="pair"><span class="ic" data-icon="phone"></span><span class="tt">Pair your phone</span></button>
+          <button class="nb" data-page="away"><span class="ic" data-icon="cloud"></span><span class="tt">Away from home</span></button>
+          <div class="sec">Access</div>
+          <button class="nb" data-page="vault"><span class="ic" data-icon="folder"></span><span class="tt">Obsidian vault</span></button>
+          <button class="nb" data-page="cmds"><span class="ic" data-icon="term"></span><span class="tt">Commands</span></button>
+          <div class="sec">Your data</div>
+          <button class="nb" data-page="data"><span class="ic" data-icon="data"></span><span class="tt">Your data</span></button>
         </div>
-        <div id="log" class="log"></div>
-        <form id="say" class="row">
-          <input id="text" placeholder="Message Monk AI" autocomplete="off" />
-          <button id="send">Send</button>
+      </nav>
+
+      <main class="main" id="m-chat">
+        <header class="hdr">
+          <h2 id="ctitle">New chat</h2>
+          <div class="pick">
+            <button class="chip" id="who" aria-haspopup="menu" title="Switch agent"></button>
+            <div class="menu hidden" id="whomenu" role="menu"></div>
+          </div>
+        </header>
+        <div class="scroll" id="scroll">
+          <div class="empty" id="empty">
+            <div id="hello-face"></div>
+            <h1 id="hello">Good evening. The candles are lit.</h1>
+            <p class="muted" id="hello-sub">Your phone's memories and agents are here too.</p>
+            <div class="agents" id="agentstrip"></div>
+          </div>
+          <div class="col" id="log"></div>
+        </div>
+        <form class="comp" id="say">
+          <textarea id="text" rows="1" placeholder="Message Monk AI" autocomplete="off"></textarea>
+          <button class="sendb" id="send" aria-label="Send" data-icon="send"></button>
         </form>
-        <p id="chatnote" class="muted"></p>
-      </section>
-      <section>
-        <h2>Model</h2>
-        <p id="model">No model running.</p>
-        <div id="models"></div>
-        <div class="row">
-          <button id="pick">Import model…</button>
-          <button id="stop" class="plain">Stop model</button>
-        </div>
-        <p id="note" class="muted"></p>
-      </section>
+      </main>
 
-      <section>
-        <h2>Pair your phone</h2>
-        <p class="muted">In Monk AI on your phone: Settings &gt; Your computer &gt; Pair. Scan this code. Anyone who sees it can use this computer's model, so only show it to your own phone.</p>
-        <div id="qr" class="qr hidden"></div>
-        <div class="row">
-          <button id="show">Show pairing code</button>
-          <button id="repair" class="plain">New code (unpairs phones)</button>
-        </div>
-        <p id="addr" class="muted"></p>
-      </section>
+      <main class="main hidden" id="m-set">
+        <section class="page" id="p-model">
+          <h1>Model</h1>
+          <h4>Running now</h4>
+          <div class="grp"><div class="row"><div class="ml" id="running">No model running.</div><button class="btn ghost" id="stop">Stop</button></div></div>
+          <p class="foot">Your phone uses this model when it is paired. Closing the window keeps it running in the tray.</p>
+          <h4>Models</h4>
+          <div class="grp" id="models"></div>
+          <div class="acts"><button class="btn" id="pick">Import model…</button></div>
+          <p class="foot" id="note">Any GGUF file works. Bigger models answer better and need more memory.</p>
+        </section>
 
-      <section>
-        <h2>Away from home</h2>
-        <label><input type="checkbox" id="away" /> Reach me away from home</label>
-        <p class="muted">Your phone can use this computer on mobile data or other Wi-Fi. Messages go through the Monk relay, still encrypted with your pairing key, so the relay cannot read them.</p>
-        <label class="sub"><input type="checkbox" id="awake" /> Keep this computer awake while away mode is on</label>
-        <p id="away-state" class="muted"></p>
-      </section>
+        <section class="page" id="p-start">
+          <h1>Start and close</h1>
+          <div class="grp">
+            <div class="row"><div class="rt"><b>Start Monk AI when this computer starts</b><span>Opens in the tray with the last model you ran.</span></div><input type="checkbox" class="tg" id="autostart" /></div>
+            <div class="row"><div class="rt"><b>Closing the window</b><span>Monk AI keeps running in the tray, so your phone can still use this computer. Quit from the tray menu.</span></div><span class="pill">Keeps running</span></div>
+          </div>
+        </section>
 
-      <section>
-        <h2>Your data on this computer</h2>
-        <p class="muted">Your paired phone keeps its chats, memories, notes, reminders and agents in step with this computer, encrypted. This copy is also your backup: a new phone that pairs gets everything back.</p>
-        <p id="keyfile" class="muted hidden">This computer's secure key store could not be used, so the keys are kept in a file in Monk AI's data folder, readable only by you.</p>
-        <div class="row"><button id="wipe" class="plain">Delete synced data</button></div>
-      </section>
-      <section>
-        <h2>Obsidian vault</h2>
-        <p class="muted">Your phone can search and read notes in this folder, and add to them after you approve each change on the phone. Nothing is deleted.</p>
-        <p id="vault-path">No folder chosen.</p>
-        <button id="vault-pick">Choose folder</button>
-        <button id="vault-clear" class="hidden">Stop sharing</button>
-      </section>
-      <section>
-        <h2>Commands</h2>
-        <label><input type="checkbox" id="commands" /> Allow commands from my phone</label>
-        <p class="muted">When on, your phone can run a PowerShell command here after you approve that exact command on the phone. Off by default.</p>
-      </section>
-      <section>
-        <h2>Start</h2>
-        <label><input type="checkbox" id="autostart" /> Start Monk AI when this computer starts</label>
-        <p class="muted">Monk AI opens with the last model you ran, so your phone can use it whenever this computer is on.</p>
-      </section>
-    </main>
+        <section class="page" id="p-pair">
+          <h1>Pair your phone</h1>
+          <div class="grp pad">
+            <p>In Monk AI on your phone: <b>Settings › Your computer › Pair</b>. Then scan this code.</p>
+            <div id="qr" class="qr hidden"></div>
+            <div class="acts"><button class="btn" id="show">Show pairing code</button><button class="btn ghost danger" id="repair">New code (unpairs phones)</button></div>
+          </div>
+          <p class="foot">Anyone who sees the code can use this computer's model. Only show it to your own phone.</p>
+          <p class="foot" id="addr"></p>
+        </section>
+
+        <section class="page" id="p-away">
+          <h1>Away from home</h1>
+          <div class="grp">
+            <div class="row"><div class="rt"><b>Reach me away from home</b><span>Your phone can use this computer on mobile data or other Wi-Fi.</span></div><input type="checkbox" class="tg" id="away" /></div>
+            <div class="row"><div class="rt"><b>Keep this computer awake</b><span>Only while away mode is on.</span></div><input type="checkbox" class="tg" id="awake" /></div>
+          </div>
+          <div class="grp pad state"><p id="away-state"></p></div>
+          <p class="foot">Messages go through the Monk relay, still encrypted with your pairing key, so the relay cannot read them.</p>
+        </section>
+
+        <section class="page" id="p-vault">
+          <h1>Obsidian vault</h1>
+          <h4>Shared folder</h4>
+          <div class="grp"><div class="row"><div class="rt"><b id="vault-path">No folder chosen.</b></div><button class="btn ghost" id="vault-pick">Choose folder</button></div></div>
+          <div class="acts"><button class="btn ghost danger hidden" id="vault-clear">Stop sharing</button></div>
+          <p class="foot">Your phone can search and read notes in this folder, and add to them after you approve each change on the phone. Nothing is deleted.</p>
+        </section>
+
+        <section class="page" id="p-cmds">
+          <h1>Commands</h1>
+          <div class="grp"><div class="row"><div class="rt"><b>Allow commands from my phone</b><span>PowerShell, 60 seconds at most. Off by default.</span></div><input type="checkbox" class="tg" id="commands" /></div></div>
+          <p class="foot">When on, your phone can run a PowerShell command here after you approve that exact command on the phone.</p>
+        </section>
+
+        <section class="page" id="p-data">
+          <h1>Your data</h1>
+          <div class="grp pad"><p>Your paired phone keeps its chats, memories, notes, reminders and agents in step with this computer, encrypted. This copy is also your backup: a new phone that pairs gets everything back.</p></div>
+          <p id="keyfile" class="foot hidden">This computer's secure key store could not be used, so the keys are kept in a file in Monk AI's data folder, readable only by you.</p>
+          <div class="acts"><button class="btn ghost danger" id="wipe">Delete synced data…</button></div>
+        </section>
+      </main>
+    </div>
+    <footer class="sbar"><span id="sb-model"><i class="dot off"></i>No model running</span><span id="sb-away"></span><span class="right">Closing keeps Monk AI in the tray</span></footer>
+
+    <div class="modal hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="box"><h3 id="modal-title"></h3><p id="modal-body"></p><div class="acts end"><button class="btn ghost" id="modal-no">Cancel</button><button class="btn bad" id="modal-yes"></button></div></div>
+    </div>
   </body>
 </html>

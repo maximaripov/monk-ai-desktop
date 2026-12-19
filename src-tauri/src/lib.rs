@@ -190,13 +190,26 @@ fn chat_list(shared: tauri::State<'_, Arc<Shared>>) -> Vec<Value> {
     let Ok(st) = shared.store.lock() else { return vec![] };
     let mut c = st.list("conversations");
     c.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
-    c.iter().map(|r| json!({ "id": r.id, "title": r.data["title"].as_str().unwrap_or("Chat") })).collect()
+    c.iter().map(|r| json!({ "id": r.id, "title": r.data["title"].as_str().unwrap_or("Chat"), "assistant_id": r.data["assistant_id"], "updated_at": r.updated_at })).collect()
 }
 
 #[tauri::command]
 fn chat_open(shared: tauri::State<'_, Arc<Shared>>, id: String) -> Vec<Value> {
     let Ok(st) = shared.store.lock() else { return vec![] };
-    messages_of(&st, &id).iter().map(|r| json!({ "role": r.data["role"], "content": r.data["content"] })).collect()
+    messages_of(&st, &id).iter().map(|r| json!({ "role": r.data["role"], "content": r.data["content"], "out_tokens": r.data["out_tokens"], "tps": r.data["tps"], "secs": r.data["secs"] })).collect()
+}
+
+// The phone's agents, synced here, so a chat on the computer can be with one of them.
+fn agents_of(shared: &Shared) -> Vec<Value> {
+    let Ok(st) = shared.store.lock() else { return vec![] };
+    let mut a = st.list("assistants");
+    a.sort_by_key(|r| r.data["name"].as_str().unwrap_or("").to_lowercase());
+    a.iter().map(|r| json!({ "id": r.id, "name": r.data["name"], "face": r.data["face"], "look": r.data["look"] })).collect()
+}
+
+#[tauri::command]
+fn agent_list(shared: tauri::State<'_, Arc<Shared>>) -> Vec<Value> {
+    agents_of(&shared)
 }
 
 fn put(shared: &Shared, r: store::Record) -> Result<(), String> {
@@ -219,7 +232,8 @@ fn message(shared: &Shared, conversation_id: &str, role: &str, content: &str) ->
 }
 
 #[tauri::command]
-async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String) -> Result<String, String> {
+async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>) -> Result<Value, String> {
+    let sent_ms = now_ms();
     let (port, api_key, model) = {
         let st = shared.state.lock().await;
         let s = st.server.as_ref().ok_or("Run a model first.")?;
@@ -230,7 +244,7 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
         None => {
             let at = now_ms();
             let id = chat::new_id(at);
-            put(&shared, store::Record { table: "conversations".into(), id: id.clone(), updated_at: at, deleted: 0, data: json!({ "title": chat::title_from(&text), "created_at": at, "assistant_id": null }) })?;
+            put(&shared, store::Record { table: "conversations".into(), id: id.clone(), updated_at: at, deleted: 0, data: json!({ "title": chat::title_from(&text), "created_at": at, "assistant_id": assistant_id }) })?;
             id
         }
     };
@@ -243,19 +257,31 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
     tauri::async_runtime::spawn(link::chat(port, api_key, json!({ "messages": prompt }), tx));
     let mut reply = String::new();
+    let (mut tokens, mut first_ms) = (0usize, 0i64);
     while let Some(l) = rx.recv().await {
         if let Some(e) = l["error"].as_str() {
             return Err(e.to_string());
         }
         if let Some(t) = l["token"].as_str() {
+            if tokens == 0 {
+                first_ms = now_ms();
+            }
+            tokens += 1;
             let _ = app.emit("chat-token", json!({ "id": id, "token": t }));
         }
         if l["done"] == true {
             reply = l["content"].as_str().unwrap_or("").to_string();
         }
     }
-    put(&shared, message(&shared, &id, "assistant", reply.trim())?)?;
-    Ok(id)
+    // out_tokens and tps are the phone's own message columns, so they sync; secs (time to the first word) stays here.
+    let tps = chat::stats(tokens, first_ms, now_ms());
+    let secs = if tokens > 0 { ((first_ms - sent_ms) / 1000).max(1) } else { 0 };
+    let mut m = message(&shared, &id, "assistant", reply.trim())?;
+    m.data["out_tokens"] = json!(tokens);
+    m.data["tps"] = json!(tps);
+    m.data["secs"] = json!(secs);
+    put(&shared, m)?;
+    Ok(json!({ "id": id, "tokens": tokens, "tps": tps, "secs": secs }))
 }
 
 #[tauri::command]
@@ -305,9 +331,69 @@ async fn away_mode(shared: tauri::State<'_, Arc<Shared>>) -> Result<Value, Strin
 }
 
 #[tauri::command]
-fn set_away(shared: tauri::State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
+fn set_away(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, on: bool) -> Result<(), String> {
+    away_to(&app, &shared, on)
+}
+
+// One switch for the Settings page and the tray menu, so both always show the same state.
+fn away_to(app: &tauri::AppHandle, shared: &Shared, on: bool) -> Result<(), String> {
     flag(shared.data_dir.join(relay::AWAY_FILE), on)?;
     shared.relay_kick.notify_one();
+    if let Some(item) = app.try_state::<AwayItem>() {
+        let _ = item.0.set_checked(on);
+    }
+    let _ = app.emit("away-changed", on);
+    Ok(())
+}
+
+// The tray menu's away check, kept so the Settings switch can update it.
+struct AwayItem(tauri::menu::CheckMenuItem<tauri::Wry>);
+
+fn show_window(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+// Tray (design Phase 4, owner 2026-12-19): closing the window keeps Monk AI running so the phone can still use it.
+fn tray(app: &tauri::App, shared: &Shared) -> tauri::Result<()> {
+    use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let open = MenuItem::with_id(app, "open", "Open Monk AI", true, None::<&str>)?;
+    let away = CheckMenuItem::with_id(app, "away", "Reach me away from home", true, relay::away_on(&shared.data_dir), None::<&str>)?;
+    let stop = MenuItem::with_id(app, "stop", "Stop model", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Monk AI", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &away, &stop, &PredefinedMenuItem::separator(app)?, &quit])?;
+    app.manage(AwayItem(away));
+    let mut b = TrayIconBuilder::with_id("main").tooltip("Monk AI").menu(&menu).show_menu_on_left_click(false);
+    if let Some(icon) = app.default_window_icon() {
+        b = b.icon(icon.clone());
+    }
+    b.on_menu_event(|app, e| match e.id().as_ref() {
+        "open" => show_window(app),
+        "away" => {
+            let s = app.state::<Arc<Shared>>().inner().clone();
+            let _ = away_to(app, &s, !relay::away_on(&s.data_dir));
+        }
+        "stop" => {
+            let s = app.state::<Arc<Shared>>().inner().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut st = s.state.lock().await;
+                st.server = None;
+                st.model_name = None;
+            });
+        }
+        "quit" => app.exit(0),
+        _ => {}
+    })
+    .on_tray_icon_event(|tray, e| {
+        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+            show_window(tray.app_handle());
+        }
+    })
+    .build(app)?;
     Ok(())
 }
 
@@ -331,7 +417,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--tray"])))
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // MONK_DATA_DIR: a separate data folder and key names, for a test copy that must not touch the real pairing.
             let test_dir = std::env::var("MONK_DATA_DIR").ok().map(PathBuf::from);
@@ -358,7 +445,22 @@ pub fn run() {
                 data_dir,
                 resource_dir,
             });
+            // Test copy only (MONK_DATA_DIR): the phone's starter agents, so the agent switcher can be checked without a phone.
+            if std::env::var("MONK_DATA_DIR").is_ok() && std::env::var("MONK_SEED_AGENTS").is_ok() {
+                let starters = [("starter-writer", "Writer", "writer"), ("starter-researcher", "Researcher", "research"), ("starter-tutor", "Tutor", "tutor"), ("starter-coder", "Coder", "coder")];
+                let recs: Vec<store::Record> = starters.iter().map(|(id, name, face)| store::Record { table: "assistants".into(), id: (*id).into(), updated_at: 1, deleted: 0, data: json!({ "name": name, "face": face, "instructions": format!("You are {name}. Keep answers short.") }) }).collect();
+                if let Ok(mut st) = shared.store.lock() {
+                    let _ = st.push(&recs);
+                }
+            }
+            tray(app, &shared)?;
             app.manage(shared.clone());
+            // Started with the computer: stay in the tray until opened.
+            if std::env::args().any(|a| a == "--tray") {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             tauri::async_runtime::spawn(link::serve(shared.clone()));
             tauri::async_runtime::spawn(relay::run(shared.clone()));
             relay::keep_awake(shared.data_dir.clone());
@@ -379,7 +481,19 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
+        .on_window_event(|w, e| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                api.prevent_close();
+                let _ = w.hide();
+                // Say once per run where it went.
+                static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !TOLD.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    use tauri_plugin_notification::NotificationExt;
+                    let _ = w.app_handle().notification().builder().title("Monk AI is still running").body("Your phone can keep using this computer. Find Monk AI in the tray, or quit it there.").show();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![agent_list,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.
