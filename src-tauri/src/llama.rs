@@ -11,6 +11,8 @@ pub struct Server {
     pub port: u16,
     // A fresh key each launch, so other programs and web pages on this PC cannot use the server on 127.0.0.1.
     pub api_key: String,
+    // True when the model was started with its image projector, so it can read photos.
+    pub can_see: bool,
 }
 
 impl Drop for Server {
@@ -43,13 +45,19 @@ pub async fn start(binary: &Path, model: &Path) -> Result<Server, String> {
         .args(["--jinja", "--reasoning-format", "none", "-ngl", "99", "--api-key", &api_key])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // A vision model's image projector sits next to it as <name>.mmproj.gguf, downloaded with it.
+    let mmproj = model.with_extension("mmproj.gguf");
+    let can_see = mmproj.exists();
+    if can_see {
+        cmd.arg("--mmproj").arg(&mmproj);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let child = cmd.spawn().map_err(|e| format!("llama-server could not start: {e}"))?;
-    let mut server = Server { child, port, api_key };
+    let mut server = Server { child, port, api_key, can_see };
     let health = format!("http://127.0.0.1:{port}/health");
     let started = Instant::now();
     let client = reqwest::Client::new();

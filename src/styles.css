@@ -79,6 +79,12 @@ svg { display: block; }
 .field:focus { border-color: var(--muted); }
 .lookup { color: var(--muted); font-size: 12.5px; margin-bottom: 8px; display: flex; gap: 6px; align-items: center; min-width: 0; }
 .lookup span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
+.fchip { display: flex; align-items: center; gap: 6px; background: var(--element); border-radius: 9px; padding: 4px 4px 4px 8px; font-size: 12.5px; max-width: 220px; }
+.fchip img { width: 28px; height: 28px; object-fit: cover; border-radius: 5px; }
+.fchip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fchip button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 5px; }
+.ufiles { align-self: flex-end; color: var(--muted); font-size: 12px; margin-bottom: -6px; }
 .sendb:disabled { opacity: .35; cursor: default; }
 
 .face { position: relative; display: inline-block; flex: none; }

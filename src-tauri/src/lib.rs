@@ -9,6 +9,7 @@ mod imported;
 mod chat;
 mod tasks;
 mod web;
+mod attach;
 mod relay;
 
 use std::path::PathBuf;
@@ -51,7 +52,12 @@ const MODELS: &[(&str, &str, &str)] = &[
     ("qwen3-4b-q4", "Qwen3 4B", "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf"),
     ("ministral-3-8b-q4", "Ministral 3 8B", "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF/resolve/0102285ad796bd99af90f58de616092e5630e970/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf"),
     ("bonsai-2-9b-q2", "Bonsai 2 9B (ternary)", "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/82265ccc78ddaac4700286a35e9badcc32376dd9/Ternary-Bonsai-2-9B-Q2_0.gguf"),
+    // Reads photos: the phone's own vision model (decision 2026-12-11), with its image projector below.
+    ("qwen3-vl-2b-q8", "Qwen3-VL 2B", "https://huggingface.co/ggml-org/Qwen3-VL-2B-Instruct-GGUF/resolve/ea6a11058182570be6436b9a2e4ee7f7b49f908d/Qwen3-VL-2B-Instruct-Q8_0.gguf"),
 ];
+
+// Image projectors, saved as <id>.mmproj.gguf next to the model; llama::start loads one when it is there.
+const PROJECTORS: &[(&str, &str)] = &[("qwen3-vl-2b-q8", "https://huggingface.co/ggml-org/Qwen3-VL-2B-Instruct-GGUF/resolve/ea6a11058182570be6436b9a2e4ee7f7b49f908d/mmproj-Qwen3-VL-2B-Instruct-Q8_0.gguf")];
 
 fn models_dir(s: &Shared) -> PathBuf {
     s.data_dir.join("models")
@@ -84,7 +90,7 @@ async fn status(shared: tauri::State<'_, Arc<Shared>>) -> Result<Value, String> 
         "linkError": *shared.link_error.lock().await,
         "keyFile": shared.key_source == keys::KeySource::File,
         "imported": imported::load(&shared.data_dir).iter().map(|i| json!({ "name": i.name, "path": i.path, "exists": std::path::Path::new(&i.path).exists() })).collect::<Vec<_>>(),
-        "models": MODELS.iter().map(|m| json!({ "id": m.0, "name": m.1, "downloaded": downloaded.contains(&m.0) })).collect::<Vec<_>>(),
+        "models": MODELS.iter().map(|m| json!({ "id": m.0, "name": m.1, "downloaded": downloaded.contains(&m.0), "sees": PROJECTORS.iter().any(|p| p.0 == m.0) })).collect::<Vec<_>>(),
     }))
 }
 
@@ -139,8 +145,20 @@ async fn download(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, 
     let (_, _, url) = *MODELS.iter().find(|m| m.0 == id).ok_or("unknown model")?;
     let dir = models_dir(&shared);
     tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+    // The projector first: once <id>.gguf is there, the model counts as downloaded and must be able to see.
+    if let Some((_, p)) = PROJECTORS.iter().find(|p| p.0 == id) {
+        fetch(&app, &id, p, &dir.join(format!("{id}.mmproj.gguf"))).await?;
+    }
     let done = dir.join(format!("{id}.gguf"));
-    let part = dir.join(format!("{id}.gguf.part"));
+    fetch(&app, &id, url, &done).await?;
+    Ok(done.to_string_lossy().into_owned())
+}
+
+async fn fetch(app: &tauri::AppHandle, id: &str, url: &str, done: &std::path::Path) -> Result<(), String> {
+    if done.exists() {
+        return Ok(());
+    }
+    let part = done.with_extension("gguf.part");
     let res = reqwest::get(url).await.map_err(|_| "Download failed. Check your connection.")?;
     if !res.status().is_success() {
         return Err(format!("Download failed ({}).", res.status().as_u16()));
@@ -162,8 +180,7 @@ async fn download(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, 
     }
     file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
-    tokio::fs::rename(&part, &done).await.map_err(|e| e.to_string())?;
-    Ok(done.to_string_lossy().into_owned())
+    tokio::fs::rename(&part, done).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -198,7 +215,7 @@ fn chat_list(shared: tauri::State<'_, Arc<Shared>>) -> Vec<Value> {
 #[tauri::command]
 fn chat_open(shared: tauri::State<'_, Arc<Shared>>, id: String) -> Vec<Value> {
     let Ok(st) = shared.store.lock() else { return vec![] };
-    messages_of(&st, &id).iter().map(|r| json!({ "role": r.data["role"], "content": r.data["content"], "out_tokens": r.data["out_tokens"], "tps": r.data["tps"], "secs": r.data["secs"], "lookup": r.data["lookup"] })).collect()
+    messages_of(&st, &id).iter().map(|r| json!({ "role": r.data["role"], "content": r.data["content"], "out_tokens": r.data["out_tokens"], "tps": r.data["tps"], "secs": r.data["secs"], "lookup": r.data["lookup"], "files": r.data["files"] })).collect()
 }
 
 // The phone's agents, synced here, so a chat on the computer can be with one of them.
@@ -253,6 +270,13 @@ fn web_conf(shared: &Shared) -> Option<(String, String)> {
     Some((id, key))
 }
 
+// A PDF's text, read here: the window sends the file's bytes as the raw body.
+#[tauri::command]
+fn pdf_text(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err(attach::NO_TEXT.into()) };
+    attach::pdf_text(bytes).map(|t| t.chars().take(attach::STORE_CHARS_MAX).collect()).map_err(String::from)
+}
+
 #[tauri::command]
 fn web_get(shared: tauri::State<'_, Arc<Shared>>) -> Value {
     let conf = web_conf(&shared);
@@ -290,14 +314,29 @@ fn chat_stop() {
 }
 
 #[tauri::command]
-async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>, think: Option<bool>, web: Option<bool>, today: Option<String>) -> Result<Value, String> {
+async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>, think: Option<bool>, web: Option<bool>, today: Option<String>, files: Option<Vec<Value>>) -> Result<Value, String> {
     let sent_ms = now_ms();
     STOP.store(false, Ordering::SeqCst);
-    let (port, api_key, model) = {
+    let (port, api_key, model, can_see) = {
         let st = shared.state.lock().await;
         let s = st.server.as_ref().ok_or("Run a model first.")?;
-        (s.port, s.api_key.clone(), st.model_name.clone().unwrap_or_else(|| "a local model".into()))
+        (s.port, s.api_key.clone(), st.model_name.clone().unwrap_or_else(|| "a local model".into()), s.can_see)
     };
+    // Files come read by the window (text, a PDF's text, a photo as a JPEG data URL); only well-formed ones are kept.
+    let files: Vec<Value> = files
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a["name"].is_string() && match a["kind"].as_str() {
+            Some("document") => a["data"].as_str().is_some_and(|d| !d.is_empty()),
+            Some("image") => a["data"].as_str().is_some_and(|d| d.starts_with("data:image/jpeg;base64,")),
+            _ => false,
+        })
+        .map(|a| json!({ "kind": a["kind"], "name": a["name"], "data": a["data"].as_str().unwrap().chars().take(attach::STORE_CHARS_MAX).collect::<String>() }))
+        .take(attach::MAX_ATTACHMENTS)
+        .collect();
+    if !can_see && files.iter().any(|a| a["kind"] == "image") {
+        return Err(attach::NO_SIGHT.into());
+    }
     let id = match conversation_id {
         Some(id) => id,
         None => {
@@ -307,11 +346,20 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
             id
         }
     };
-    put(&shared, message(&shared, &id, "user", &text)?)?;
+    let mut said = message(&shared, &id, "user", &text)?;
+    if !files.is_empty() {
+        attach::save(&shared.data_dir, &said.id, &files).map_err(|e| e.to_string())?;
+        // Names only, so the phone can show what was sent; the files themselves stay here.
+        said.data["files"] = json!(files.iter().map(|a| json!({ "kind": a["kind"], "name": a["name"] })).collect::<Vec<_>>());
+    }
+    put(&shared, said)?;
     let mut prompt = {
         let st = shared.store.lock().map_err(|_| "The synced data is not available.")?;
         let agent = st.get("conversations", &id).and_then(|c| c.data["assistant_id"].as_str().and_then(|a| st.get("assistants", a)));
-        chat::build_prompt(&st.list("memories"), agent.as_ref(), &messages_of(&st, &id), &model)
+        let history = messages_of(&st, &id);
+        let mut p = chat::build_prompt(&st.list("memories"), agent.as_ref(), &history, &model);
+        attach::with_files(&mut p, &history, &|m| attach::load(&shared.data_dir, m), can_see);
+        p
     };
     // Web (the globe): the app searches by itself for questions, as on the phone. A missing key or a failed search is the reply.
     let web_on = web.unwrap_or(false);
@@ -597,7 +645,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![agent_list, chat_stop, web_get, web_set, web_clear,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
+        .invoke_handler(tauri::generate_handler![agent_list, chat_stop, web_get, web_set, web_clear, pdf_text,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.

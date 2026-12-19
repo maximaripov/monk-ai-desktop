@@ -23,6 +23,7 @@ const ICONS = {
   term: svg('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 10l3 2.5L7 15M12 15h5"/>'),
   data: svg('<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/>'),
   globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/>', 18),
+  plus: svg('<path d="M12 5v14M5 12h14"/>', 18),
   send: svg('<path d="M12 19V5M5 12l7-7 7 7"/>'),
   stop: '<svg width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" rx="2.5" fill="currentColor"/></svg>',
   // The phone's SF 'brain' as two lobes with folds.
@@ -110,7 +111,7 @@ async function refresh() {
   $('keyfile').classList.toggle('hidden', !s.keyFile);
   const off = busy || s.loading;
   $('models').replaceChildren(
-    ...s.models.map((m) => modelRow(m.name, m.downloaded ? 'On this computer' : 'Not downloaded yet', [
+    ...s.models.map((m) => modelRow(m.name, (m.downloaded ? 'On this computer' : 'Not downloaded yet') + (m.sees ? ' · Reads images' : ''), [
       button(s.model === m.name ? 'Running' : m.downloaded ? 'Run' : 'Download', s.model === m.name, () => (m.downloaded ? run(m) : get(m)), off || s.model === m.name),
     ])),
     // Imported models: the app remembers where the file is; Remove only takes it off this list.
@@ -298,12 +299,68 @@ function doc(text) {
 function scrollDown() {
   $('scroll').scrollTop = $('scroll').scrollHeight;
 }
-function addUser(text) {
+function addUser(text, files) {
+  if (files?.length) $('log').insertAdjacentHTML('beforeend', `<div class="ufiles">${files.map((f) => (f.kind === 'image' ? '🖼 ' : '📄 ') + esc(f.name)).join(' · ')}</div>`);
   const d = document.createElement('div');
   d.className = 'u';
   d.textContent = text;
   $('log').append(d);
 }
+
+// ---------- attach (+), as on the phone: up to 3 photos, PDFs or text files a message ----------
+const MAX_ATTACHMENTS = 3;
+const PHOTO_LONG_SIDE = 768;
+let pending = [];
+const tidy = (s) => s.replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+const ext = (name) => name.toLowerCase().split('.').pop() ?? '';
+function drawChips() {
+  $('chips').classList.toggle('hidden', !pending.length);
+  $('chips').innerHTML = pending
+    .map((a, i) => `<div class="fchip">${a.kind === 'image' ? `<img src="${a.data}" alt="" />` : '📄'}<span>${esc(a.name)}</span><button type="button" data-drop="${i}" aria-label="Remove ${esc(a.name)}">×</button></div>`)
+    .join('');
+  for (const b of $('chips').querySelectorAll('[data-drop]')) b.onclick = () => { pending.splice(Number(b.dataset.drop), 1); drawChips(); };
+}
+function showErr(text) {
+  for (const el of $('log').querySelectorAll('.err')) el.remove();
+  $('empty').classList.add('hidden');
+  $('log').insertAdjacentHTML('beforeend', `<div class="err">${esc(text)}</div>`);
+  scrollDown();
+}
+async function toJpeg(file) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, PHOTO_LONG_SIDE / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k);
+  c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.8);
+}
+async function readOne(f) {
+  if (f.type.startsWith('image/')) return { kind: 'image', name: f.name, data: await toJpeg(f) };
+  if (f.type === 'application/pdf' || ext(f.name) === 'pdf') return { kind: 'document', name: f.name, data: await invoke('pdf_text', new Uint8Array(await f.arrayBuffer())) };
+  if (f.type.startsWith('text/') || f.type === 'application/json' || ['txt', 'md', 'markdown', 'csv', 'json'].includes(ext(f.name))) {
+    const text = tidy(await f.text());
+    if (!text) throw 'This file is empty.';
+    return { kind: 'document', name: f.name, data: text };
+  }
+  throw 'Monk AI can read photos, PDFs and text files.';
+}
+$('add').onclick = () => {
+  if (pending.length >= MAX_ATTACHMENTS) return showErr(`Up to ${MAX_ATTACHMENTS} photos or files a message.`);
+  $('pick').click();
+};
+$('pick').onchange = async () => {
+  const files = [...$('pick').files].slice(0, MAX_ATTACHMENTS - pending.length);
+  $('pick').value = '';
+  for (const f of files) {
+    try {
+      pending.push(await readOne(f));
+    } catch (e) {
+      showErr(typeof e === 'string' ? e : 'This file could not be read.');
+    }
+  }
+  drawChips();
+};
 function addAnswer(m, n) {
   const d = document.createElement('div');
   d.className = 'a';
@@ -352,7 +409,7 @@ async function openChat(id) {
   if (!chatId) return;
   $('empty').classList.add('hidden');
   const msgs = await invoke('chat_open', { id: chatId });
-  msgs.forEach((m, i) => (m.role === 'user' ? addUser(m.content) : addAnswer(m, i)));
+  msgs.forEach((m, i) => (m.role === 'user' ? addUser(m.content, m.files) : addAnswer(m, i)));
   scrollDown();
 }
 $('newchat').onclick = () => { agentId = null; openChat(null); };
@@ -410,6 +467,7 @@ function busyButton(on) {
   $('send').setAttribute('aria-label', on ? 'Stop' : 'Send');
   $('send').disabled = !on && !$('text').value.trim();
   $('think').disabled = on;
+  $('add').disabled = on;
   $('web').disabled = on;
 }
 
@@ -426,13 +484,16 @@ $('say').onsubmit = async (e) => {
   if (chatBusy) return invoke('chat_stop');
   const text = $('text').value.trim();
   if (!text) return;
+  const files = pending;
+  pending = [];
+  drawChips();
   chatBusy = true;
   busyButton(true);
   $('empty').classList.add('hidden');
   for (const el of $('log').querySelectorAll('.err')) el.remove();
   $('text').value = '';
   grow();
-  addUser(text);
+  addUser(text, files);
   const n = $('log').children.length;
   const reply = addAnswer({ content: '' }, n);
   const body = reply.querySelector('.doc');
@@ -454,7 +515,7 @@ $('say').onsubmit = async (e) => {
   });
   try {
     const think = thinkOn && !$('think').classList.contains('hidden');
-    const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId, think, web: webOn && !!web.provider, today: new Date().toDateString() });
+    const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId, think, web: webOn && !!web.provider, today: new Date().toDateString(), files });
     chatId = r.id;
     body.innerHTML = live(got) + doneLine({ secs: r.secs, tps: r.tps, out_tokens: r.tokens }, n);
     await loadChats();
@@ -463,6 +524,9 @@ $('say').onsubmit = async (e) => {
     // The message was not answered: give the text back so nothing typed is lost.
     reply.remove();
     $('log').lastElementChild?.remove();
+    if (files.length) $('log').lastElementChild?.remove();
+    pending = files;
+    drawChips();
     $('text').value = text;
     grow();
     $('log').insertAdjacentHTML('beforeend', `<div class="err">${esc(String(err))}</div>`);
