@@ -38,7 +38,7 @@ for (const el of document.querySelectorAll('[data-mark]')) el.innerHTML = mark(N
 
 // Maker logo for a model (lobehub icons, as on the phone; Bonsai uses Prism ML's own mark). Makers that build on
 // another's design come first: Bonsai is built on Qwen.
-const LOGOS = [[/bonsai|prism/i, 'prism.png'], [/mistral|ministral|mixtral|devstral|magistral/i, 'mistral-color.svg'], [/deepseek/i, 'deepseek-color.svg'], [/qwen|qwq/i, 'qwen-color.svg'], [/llama|meta/i, 'meta-color.svg'], [/gemma|google/i, 'gemma-color.svg'], [/\bphi|microsoft/i, 'microsoft-color.svg'], [/smol|huggingface/i, 'huggingface-color.svg'], [/lfm|liquid/i, 'liquid.svg'], [/granite|ibm/i, 'ibm.svg'], [/nemotron|nvidia/i, 'nvidia-color.svg'], [/gpt-oss|openai/i, 'openai.svg'], [/olmo|allen/i, 'ai2-color.svg'], [/glm|zhipu/i, 'zhipu-color.svg'], [/cohere|command-r|aya/i, 'cohere-color.svg']];
+const LOGOS = [[/bonsai|prism/i, 'prism.png'], [/mistral|ministral|mixtral|devstral|magistral/i, 'mistral-color.svg'], [/deepseek/i, 'deepseek-color.svg'], [/qwen|qwq/i, 'qwen.png'], [/llama|meta/i, 'meta-color.svg'], [/gemma|google/i, 'gemma-color.svg'], [/\bphi|microsoft/i, 'microsoft-color.svg'], [/smol|huggingface/i, 'huggingface-color.svg'], [/lfm|liquid/i, 'liquid.svg'], [/granite|ibm/i, 'ibm.svg'], [/nemotron|nvidia/i, 'nvidia-color.svg'], [/gpt-oss|openai/i, 'openai.svg'], [/olmo|allen/i, 'ai2-color.svg'], [/glm|zhipu/i, 'zhipu-color.svg'], [/cohere|command-r|aya/i, 'cohere-color.svg']];
 // about: what an imported file says about itself (its name, maker and design), checked after the shown name.
 function logo(name, sm = false, about = '') {
   const hit = LOGOS.find(([re]) => re.test(name ?? '')) ?? LOGOS.find(([re]) => re.test(about ?? ''));
