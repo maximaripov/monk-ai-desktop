@@ -38,12 +38,19 @@
 
       <main class="main" id="m-chat">
         <header class="hdr">
-          <h2 id="ctitle">New chat</h2>
-          <div class="pick">
-            <button class="chip" id="who" aria-haspopup="menu" title="Switch agent"></button>
-            <div class="menu hidden" id="whomenu" role="menu"></div>
+          <!-- Agent in the middle, the model pill under it, as on the phone (owner, 2026-12-19). -->
+          <div class="mid">
+            <div class="pick">
+              <button class="chip" id="who" aria-haspopup="menu" title="Switch agent"></button>
+              <div class="menu hidden" id="whomenu" role="menu"></div>
+            </div>
+            <div class="pick">
+              <button class="mpill" id="mpill" aria-haspopup="menu" title="Switch model"></button>
+              <div class="menu hidden" id="mmenu" role="menu"></div>
+            </div>
           </div>
         </header>
+        <div class="menu cmenu hidden" id="cmenu" role="menu"></div>
         <div class="scroll" id="scroll">
           <div class="empty" id="empty">
             <div id="hello-face"></div>

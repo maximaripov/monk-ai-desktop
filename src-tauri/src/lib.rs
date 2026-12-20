@@ -287,6 +287,43 @@ fn chat_open(shared: tauri::State<'_, Arc<Shared>>, id: String) -> Vec<Value> {
     messages_of(&st, &id).iter().map(|r| json!({ "role": r.data["role"], "content": r.data["content"], "out_tokens": r.data["out_tokens"], "tps": r.data["tps"], "secs": r.data["secs"], "lookup": r.data["lookup"], "files": r.data["files"] })).collect()
 }
 
+// Rename or delete a chat from the chat list; the change syncs to the phone like any other (owner, 2026-12-19).
+#[tauri::command]
+fn chat_rename(shared: tauri::State<'_, Arc<Shared>>, id: String, title: String) -> Result<(), String> {
+    let title: String = title.trim().chars().take(80).collect();
+    if title.is_empty() {
+        return Ok(());
+    }
+    let mut r = shared.store.lock().map_err(|_| "The synced data is not available.".to_string())?.get("conversations", &id).ok_or("That chat is gone.")?;
+    r.data["title"] = json!(title);
+    r.updated_at = now_ms().max(r.updated_at + 1);
+    put(&shared, r)
+}
+
+// Same as the phone's delete: the chat and its messages are marked deleted and their text wiped.
+#[tauri::command]
+fn chat_delete(shared: tauri::State<'_, Arc<Shared>>, id: String) -> Result<(), String> {
+    let mut st = shared.store.lock().map_err(|_| "The synced data is not available.".to_string())?;
+    let now = now_ms();
+    let mut recs: Vec<store::Record> = messages_of(&st, &id)
+        .into_iter()
+        .map(|mut m| {
+            m.data["content"] = json!("");
+            m.data["files"] = Value::Null;
+            m.deleted = 1;
+            m.updated_at = now.max(m.updated_at + 1);
+            m
+        })
+        .collect();
+    if let Some(mut c) = st.get("conversations", &id) {
+        c.data["title"] = Value::Null;
+        c.deleted = 1;
+        c.updated_at = now.max(c.updated_at + 1);
+        recs.push(c);
+    }
+    st.push(&recs).map(|_| ()).map_err(|e| e.to_string())
+}
+
 // The phone's agents, synced here, so a chat on the computer can be with one of them.
 fn agents_of(shared: &Shared) -> Vec<Value> {
     let Ok(st) = shared.store.lock() else { return vec![] };
@@ -714,7 +751,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![agent_list, chat_stop, web_get, web_set, web_clear, pdf_text, voice_state, voice_get, transcribe, speak,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
+        .invoke_handler(tauri::generate_handler![agent_list, chat_stop, web_get, web_set, web_clear, pdf_text, voice_state, voice_get, transcribe, speak,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_rename, chat_delete, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.

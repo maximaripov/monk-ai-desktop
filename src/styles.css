@@ -27,7 +27,17 @@ svg { display: block; }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .hdr { height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 24px; border-bottom: 1px solid var(--line); }
-.hdr h2 { flex: 1; font-size: 15px; font-weight: 600; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdr { height: 76px; justify-content: center; }
+.mid { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.mid .menu { left: 50%; right: auto; transform: translateX(-50%); top: calc(100% + 6px); }
+.mpill { display: flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: none; border: 1px solid transparent; color: var(--muted); font-size: 12px; }
+.mpill:hover { border-color: var(--line); background: var(--card); }
+.mpill img, .menu .bare img { width: 14px; height: 14px; object-fit: contain; display: block; }
+.menu .bare { display: grid; flex: none; width: 22px; place-items: center; }
+.menu .ok { color: var(--muted); }
+.menu .danger { color: #e5484d; }
+.cmenu { position: fixed; right: auto; top: 0; width: 200px; }
+.nb input.rn { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--element); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
 .pick { position: relative; }
 .chip { display: flex; align-items: center; gap: 7px; padding: 4px 10px 4px 5px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 13px; }
 .chip:hover { background: var(--element); }

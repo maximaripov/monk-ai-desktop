@@ -45,6 +45,12 @@ function logo(name, sm = false, about = '') {
   return hit ? `<span class="logo${sm ? ' sm' : ''}"><img src="logos/${hit[1]}" alt=""></span>` : `<span class="logo${sm ? ' sm' : ''}">${mark(sm ? 13 : 20).replace('currentColor', '#111')}</span>`;
 }
 
+// The maker's logo with no tile behind it, for the model pill and its menu (owner, 2026-12-19).
+function bareLogo(name, about = '') {
+  const hit = LOGOS.find(([re]) => re.test(name ?? '')) ?? LOGOS.find(([re]) => re.test(about ?? ''));
+  return hit ? `<span class="bare"><img src="logos/${hit[1]}" alt=""></span>` : `<span class="bare">${mark(13)}</span>`;
+}
+
 // ---------- in-app confirm (replaces window.confirm) ----------
 function ask(title, body, yes) {
   $('modal-title').textContent = title;
@@ -99,8 +105,11 @@ function button(text, ghost, onclick, disabled) {
   return b;
 }
 
+let lastStatus = null;
 async function refresh() {
   const s = await invoke('status');
+  lastStatus = s;
+  drawPill();
   $('running').innerHTML = s.loading
     ? `${logo('')}<div class="rt"><b>Loading the model…</b></div>`
     : s.model
@@ -209,7 +218,7 @@ const avatar = (id, size) => {
 async function loadAgents() {
   const next = await invoke('agent_list');
   // Redraw only on a change, so faces do not restart their motion every sync.
-  if (JSON.stringify(next) === JSON.stringify(agents)) return;
+  if (JSON.stringify(next) === JSON.stringify(agents) && $('who').innerHTML) return;
   agents = next;
   updateWho();
 }
@@ -251,9 +260,89 @@ $('who').onclick = (e) => {
       .map((x) => `<button class="nb${x.id === agentId ? ' on' : ''}" role="menuitem" data-agent="${esc(x.id ?? '')}">${x.id ? face(x, 22) : `<span class="mark cm">${mark(18)}</span>`}<span class="tt">${esc(x.name)}</span></button>`)
       .join('');
   for (const b of m.querySelectorAll('[data-agent]')) b.onclick = () => pickAgent(b.dataset.agent || null);
+  $('mmenu').classList.add('hidden');
   m.classList.toggle('hidden');
 };
 addEventListener('click', (e) => !$('whomenu').contains(e.target) && $('whomenu').classList.add('hidden'));
+
+// ---------- model pill: the running model, and a menu to run another ----------
+function drawPill() {
+  const s = lastStatus;
+  const name = s?.loading ? 'Loading…' : (s?.model ?? 'No model running');
+  $('mpill').innerHTML = `${s?.model ? bareLogo(s.model, s.imported?.find((i) => i.name === s.model)?.about) : ''}<span>${esc(name)}</span>${ICONS.chev}`;
+}
+$('mpill').onclick = (e) => {
+  e.stopPropagation();
+  const s = lastStatus;
+  if (!s) return;
+  const m = $('mmenu');
+  const rows = [
+    ...s.models.filter((x) => x.downloaded).map((x) => ({ name: x.name, go: () => run(x) })),
+    ...s.imported.filter((x) => x.exists).map((x) => ({ name: x.name, about: x.about, go: () => start(x.path, x.name) })),
+  ];
+  m.innerHTML =
+    '<div class="sec">Models on this computer</div>' +
+    (rows.length ? '' : '<div class="sec" style="text-transform:none">None downloaded yet.</div>') +
+    rows.map((x, i) => `<button class="nb${x.name === s.model ? ' on' : ''}" role="menuitem" data-i="${i}">${bareLogo(x.name, x.about)}<span class="tt">${esc(x.name)}</span>${x.name === s.model ? '<span class="ok">✓</span>' : ''}</button>`).join('') +
+    `<button class="nb" role="menuitem" data-set="1"><span class="bare">${ICONS.gear ?? ''}</span><span class="tt">Model settings</span></button>`;
+  for (const b of m.querySelectorAll('[data-i]'))
+    b.onclick = () => {
+      m.classList.add('hidden');
+      const x = rows[+b.dataset.i];
+      if (x.name !== s.model && !busy && !s.loading) x.go();
+    };
+  m.querySelector('[data-set]').onclick = () => { m.classList.add('hidden'); showPage('model'); };
+  $('whomenu').classList.add('hidden');
+  m.classList.toggle('hidden');
+};
+addEventListener('click', (e) => !$('mmenu').contains(e.target) && $('mmenu').classList.add('hidden'));
+
+// ---------- chat list: right-click to pin, rename or delete (the phone's hold menu) ----------
+// Pins stay on this computer, as on the phone.
+const PINS = 'monk.pins';
+// Fixed to the window, not to the chat pane.
+document.body.append($('cmenu'));
+const pins = () => JSON.parse(localStorage.getItem(PINS) ?? '[]');
+const setPin = (id, on) => localStorage.setItem(PINS, JSON.stringify([...(on ? [id] : []), ...pins().filter((x) => x !== id)]));
+function chatMenu(e, c, row) {
+  e.preventDefault();
+  const m = $('cmenu');
+  const on = pins().includes(c.id);
+  m.innerHTML = `<button class="nb" data-a="pin"><span class="tt">${on ? 'Unpin chat' : 'Pin chat'}</span></button><button class="nb" data-a="rename"><span class="tt">Rename chat</span></button><button class="nb danger" data-a="delete"><span class="tt">Delete chat</span></button>`;
+  m.style.left = Math.min(e.clientX, innerWidth - 210) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - 140) + 'px';
+  m.classList.remove('hidden');
+  const act = {
+    pin: () => { setPin(c.id, !on); drawChats(); },
+    rename: () => {
+      const inp = document.createElement('input');
+      inp.className = 'rn';
+      inp.value = c.title;
+      row.querySelector('.tt').replaceWith(inp);
+      inp.focus();
+      inp.select();
+      let done = false;
+      const finish = async (save) => {
+        if (done) return;
+        done = true;
+        if (save && inp.value.trim() && inp.value.trim() !== c.title) await invoke('chat_rename', { id: c.id, title: inp.value }).catch((err) => note(String(err)));
+        loadChats();
+      };
+      inp.onkeydown = (k) => { if (k.key === 'Enter') finish(true); if (k.key === 'Escape') finish(false); };
+      inp.onblur = () => finish(true);
+      inp.onclick = (k) => k.stopPropagation();
+    },
+    delete: async () => {
+      if (!(await ask('Delete this chat?', 'It goes from this computer and from your paired phone. This cannot be undone.', 'Delete'))) return;
+      await invoke('chat_delete', { id: c.id });
+      setPin(c.id, false);
+      if (c.id === chatId) openChat(null);
+      loadChats();
+    },
+  };
+  for (const b of m.querySelectorAll('[data-a]')) b.onclick = () => { m.classList.add('hidden'); act[b.dataset.a](); };
+}
+addEventListener('click', (e) => !$('cmenu').contains(e.target) && $('cmenu').classList.add('hidden'));
 
 // ---------- chat ----------
 let chatId = null;
@@ -384,8 +473,11 @@ function drawChats() {
   const list = $('chatlist');
   list.replaceChildren();
   let last = '';
-  for (const c of chats.filter((c) => !q || c.title.toLowerCase().includes(q))) {
-    const day = dayOf(c.updated_at);
+  const p = pins();
+  const found = chats.filter((c) => !q || c.title.toLowerCase().includes(q));
+  const ordered = [...found.filter((c) => p.includes(c.id)).sort((a, b) => p.indexOf(a.id) - p.indexOf(b.id)), ...found.filter((c) => !p.includes(c.id))];
+  for (const c of ordered) {
+    const day = p.includes(c.id) ? 'Pinned' : dayOf(c.updated_at);
     if (day !== last) {
       list.insertAdjacentHTML('beforeend', `<div class="sec">${day}</div>`);
       last = day;
@@ -394,6 +486,7 @@ function drawChats() {
     b.className = `nb${c.id === chatId ? ' sel' : ''}`;
     b.innerHTML = `${avatar(c.assistant_id, 22)}<span class="tt">${esc(c.title)}</span>`;
     b.onclick = () => openChat(c.id);
+    b.oncontextmenu = (e) => chatMenu(e, c, b);
     list.append(b);
   }
 }
@@ -407,7 +500,6 @@ async function openChat(id) {
   chatId = id || null;
   $('log').replaceChildren();
   if (chatId) agentId = chats.find((c) => c.id === chatId)?.assistant_id ?? null;
-  $('ctitle').textContent = chatId ? (chats.find((c) => c.id === chatId)?.title ?? 'Chat') : 'New chat';
   updateWho();
   drawChats();
   if (!chatId) return;
@@ -530,7 +622,6 @@ async function send(text) {
     answer = got.includes('</think>') ? got.slice(got.indexOf('</think>') + 8) : /^\s*<think>/.test(got) ? '' : got;
     body.innerHTML = live(got) + doneLine({ secs: r.secs, tps: r.tps, out_tokens: r.tokens }, n);
     await loadChats();
-    $('ctitle').textContent = chats.find((c) => c.id === chatId)?.title ?? 'Chat';
   } catch (err) {
     // The message was not answered: give the text back so nothing typed is lost.
     reply.remove();
