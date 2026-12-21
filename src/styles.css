@@ -206,3 +206,4 @@ h4 { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: upp
 .comp:not(.typing):not(.busy) #send { display: none; }
 .comp.typing #mic:not(.live), .comp.typing #talk:not([aria-pressed="true"]), .comp.busy #talk:not([aria-pressed="true"]) { display: none; }
 .comp #talk[aria-pressed="true"] { background: var(--bad); color: #fff; }
+@media (prefers-color-scheme: dark) { .bare img.mono { filter: invert(1); } }

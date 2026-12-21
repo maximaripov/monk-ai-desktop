@@ -42,18 +42,21 @@ for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = ICONS[
 for (const el of document.querySelectorAll('[data-mark]')) el.innerHTML = mark(Number(el.dataset.mark));
 
 // Maker logo for a model (lobehub icons, as on the phone; Bonsai uses Prism ML's own mark). Makers that build on
-// another's design come first: Bonsai is built on Qwen.
-const LOGOS = [[/bonsai|prism/i, 'prism.png'], [/mistral|ministral|mixtral|devstral|magistral/i, 'mistral-color.svg'], [/deepseek/i, 'deepseek-color.svg'], [/qwen|qwq/i, 'qwen.png'], [/llama|meta/i, 'meta-color.svg'], [/gemma|google/i, 'gemma-color.svg'], [/\bphi|microsoft/i, 'microsoft-color.svg'], [/smol|huggingface/i, 'huggingface-color.svg'], [/lfm|liquid/i, 'liquid.svg'], [/granite|ibm/i, 'ibm.svg'], [/nemotron|nvidia/i, 'nvidia-color.svg'], [/gpt-oss|openai/i, 'openai.svg'], [/olmo|allen/i, 'ai2-color.svg'], [/glm|zhipu/i, 'zhipu-color.svg'], [/cohere|command-r|aya/i, 'cohere-color.svg']];
+// another's design come first: Bonsai is built on Qwen, Hermes on Llama.
+const LOGOS = [[/bonsai|prism/i, 'prism.png'], [/mistral|ministral|mixtral|devstral|magistral/i, 'mistral-color.svg'], [/deepseek/i, 'deepseek-color.svg'], [/qwen|qwq/i, 'qwen.png'], [/hermes|nous/i, 'nousresearch.svg'], [/llama|meta/i, 'meta-color.svg'], [/gemma|google/i, 'gemma-color.svg'], [/\bphi|microsoft/i, 'microsoft-color.svg'], [/smol|huggingface/i, 'huggingface-color.svg'], [/lfm|liquid/i, 'liquid.svg'], [/granite|ibm/i, 'ibm.svg'], [/nemotron|nvidia/i, 'nvidia-color.svg'], [/gpt-oss|openai/i, 'openai.svg'], [/olmo|allen/i, 'ai2-color.svg'], [/glm|zhipu/i, 'zhipu-color.svg'], [/cohere|command-r|aya/i, 'cohere-color.svg']];
 // about: what an imported file says about itself (its name, maker and design), checked after the shown name.
 function logo(name, sm = false, about = '') {
   const hit = LOGOS.find(([re]) => re.test(name ?? '')) ?? LOGOS.find(([re]) => re.test(about ?? ''));
   return hit ? `<span class="logo${sm ? ' sm' : ''}"><img src="logos/${hit[1]}" alt=""></span>` : `<span class="logo${sm ? ' sm' : ''}">${mark(sm ? 13 : 20).replace('currentColor', '#111')}</span>`;
 }
 
+// Black single-colour marks, turned white on a dark screen when shown without their white tile.
+const MONO = /ibm|openai|nousresearch|prism/;
+
 // The maker's logo with no tile behind it, for the model pill and its menu (owner, 2026-12-19).
 function bareLogo(name, about = '') {
   const hit = LOGOS.find(([re]) => re.test(name ?? '')) ?? LOGOS.find(([re]) => re.test(about ?? ''));
-  return hit ? `<span class="bare"><img src="logos/${hit[1]}" alt=""></span>` : `<span class="bare">${mark(13)}</span>`;
+  return hit ? `<span class="bare"><img src="logos/${hit[1]}" alt=""${MONO.test(hit[1]) ? ' class="mono"' : ''}></span>` : `<span class="bare">${mark(13)}</span>`;
 }
 
 // ---------- in-app confirm (replaces window.confirm) ----------
