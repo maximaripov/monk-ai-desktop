@@ -5,6 +5,7 @@
 // passes them through untouched and never logs them. One Durable Object ("room") per pairing.
 import { DurableObject } from 'cloudflare:workers';
 
+import { plusOk } from './plus.js';
 import { admit, FIRST_FRAME_MS, frames, MAX_BODY, MAX_PENDING, MAX_REPLY, roomOk } from './protocol.js';
 
 const empty = (status) => new Response(null, { status });
@@ -15,6 +16,8 @@ export default {
     if (!m) return empty(404);
     const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
     if (!(await roomOk(m[1], token))) return empty(401);
+    // Phone requests are Monk Anywhere, a Monk+ feature: 402 without Apple's signed purchase. The computer needs none.
+    if (m[2] === 'req' && !(await plusOk(req.headers.get('x-monk-plus')))) return empty(402);
     if (m[2] === 'desktop' ? req.headers.get('upgrade')?.toLowerCase() !== 'websocket' : req.method !== 'POST') return empty(400);
     if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY) return empty(413);
     return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(req);
