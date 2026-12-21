@@ -2,7 +2,7 @@
    Layout: design Phase 4, approved 2026-12-19 (mock in the vault: Attachments/Monk brand/monk-desktop-mock.html). */
 :root { --text: #0B0B0C; --bg: #F2F2F3; --card: #FFFFFF; --side: #E9E9EC; --element: #E5E5E8; --line: #D8D8DC; --muted: #5C5C62; --accent: #1C1C1E; --on-accent: #FFFFFF; --hover: #00000010; --good: #2E7D32; --bad: #C62828;
   font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", -apple-system, sans-serif; color: var(--text); background: var(--bg); }
-@media (prefers-color-scheme: dark) { :root { --text: #F2F2F7; --bg: #0B0B0C; --card: #1C1C1E; --side: #141416; --element: #2C2C2E; --line: #2C2C2E; --muted: #9A9AA1; --accent: #E5E5EA; --on-accent: #000000; --hover: #ffffff12; --good: #81C784; --bad: #EF7A7A; } }
+@media (prefers-color-scheme: dark) { :root { --text: #F2F2F7; --bg: #000000; --card: #1C1C1E; --side: #141416; --element: #2C2C2E; --line: #2C2C2E; --muted: #9A9AA1; --accent: #E5E5EA; --on-accent: #000000; --hover: #ffffff12; --good: #81C784; --bad: #EF7A7A; } }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { display: flex; flex-direction: column; }
@@ -11,8 +11,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .muted { color: var(--muted); }
 svg { display: block; }
 
-.app { flex: 1; display: flex; min-height: 0; }
-.side { width: 264px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; padding: 10px; }
+.app { flex: 1; display: flex; min-height: 0; position: relative; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 8px 10px 12px; font-weight: 650; font-size: 16px; }
 .nb { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; font-size: 14px; }
 .nb:hover { background: var(--hover); }
@@ -26,7 +25,7 @@ svg { display: block; }
 .cm { width: 22px; height: 22px; display: grid; place-items: center; flex: none; }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
-.hdr { height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 24px; border-bottom: 1px solid var(--line); }
+.hdr { height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 24px; position: relative; }
 .hdr { height: 76px; justify-content: center; }
 .mid { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .mid .menu { left: 50%; right: auto; transform: translateX(-50%); top: calc(100% + 6px); }
@@ -146,3 +145,64 @@ h4 { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: upp
 .modal h3 { font-size: 17px; margin: 0 0 8px; } .modal p { color: var(--muted); font-size: 13.5px; margin: 0; }
 
 @media (prefers-reduced-motion: reduce) { .spin, .shim, .face .eyes, .face .eyes img { animation: none; } }
+
+/* ---------- Design d3 (owner, 2026-12-20): the phone on the desktop ---------- */
+:root { --glass: rgba(255, 255, 255, .72); --rim: inset 0 1px 0 #ffffffcc, inset 0 0 0 1px #0000000f; }
+@media (prefers-color-scheme: dark) { :root { --glass: rgba(30, 30, 33, .72); --rim: inset 0 1px 0 #ffffff26, inset 0 0 0 1px #ffffff14; } }
+.main { padding-bottom: 84px; }
+.app > .main { transition: filter .28s ease; }
+.app.blurred > .main, .app.blurred > .tabs { filter: blur(14px) brightness(.6); }
+.rb { position: absolute; top: 14px; width: 42px; height: 42px; border-radius: 50%; border: 0; display: grid; place-items: center; color: var(--text); background: var(--glass); box-shadow: var(--rim); backdrop-filter: blur(24px); }
+.rb:hover { filter: brightness(1.15); }
+.rb.left { left: 18px; } .rb.right { right: 18px; }
+.rb.back { position: static; display: inline-grid; width: 34px; height: 34px; vertical-align: middle; margin: 0 12px 0 -4px; }
+.page h1 { display: flex; align-items: center; font-size: 26px; font-weight: 700; }
+.page.wide { max-width: 980px; }
+.page .lead { margin: -10px 4px 20px; font-size: 13.5px; }
+
+/* Past chats: a glass panel over the blurred chat. */
+.scrim { position: absolute; inset: 0; z-index: 6; }
+.past { position: absolute; left: 10px; top: 10px; bottom: 10px; width: 330px; z-index: 7; display: flex; flex-direction: column; gap: 4px; padding: 12px 10px; border-radius: 20px; background: var(--glass); box-shadow: var(--rim), 0 20px 50px #0008; backdrop-filter: blur(30px); animation: slidein .32s cubic-bezier(.2, .9, .3, 1); }
+.past .brand { font-size: 20px; font-weight: 750; padding: 4px 10px 8px; }
+@keyframes slidein { from { transform: translateX(-105%); } }
+
+/* The phone's floating glass capsule tab bar. */
+.tabs { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 5; display: flex; gap: 4px; padding: 6px; border-radius: 34px; background: var(--glass); box-shadow: var(--rim), 0 12px 32px #0006; backdrop-filter: blur(30px); }
+.tabs button { width: 66px; height: 48px; border: 0; border-radius: 24px; background: none; color: var(--muted); display: grid; place-items: center; transition: background .2s, color .2s; }
+.tabs button:hover { color: var(--text); }
+.tabs button.on { background: var(--element); color: var(--text); }
+
+/* Settings and Privacy homes: grouped rows that open a page. */
+.grp.nav { display: flex; flex-direction: column; gap: 0; padding: 4px; margin-bottom: 8px; }
+.grp.nav .nb { padding: 12px; font-size: 14.5px; }
+.grp.nav .sec { padding: 14px 12px 6px; }
+
+.agrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.acard { display: flex; align-items: center; gap: 14px; padding: 18px; border-radius: 18px; border: 1px solid var(--line); background: var(--card); text-align: left; }
+.acard:hover { border-color: var(--muted); }
+.acard > span:last-child { display: flex; flex-direction: column; } .acard b { font-size: 16px; } .acard span span { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.mlist { display: flex; flex-direction: column; gap: 10px; }
+.mcard { display: flex; align-items: center; gap: 14px; padding: 14px 12px 14px 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); }
+.mcard .ib { opacity: 0; } .mcard:hover .ib { opacity: 1; }
+
+/* Halo capsule chat bar (round 17 pick, owner 2026-12-20). Empty: one row with mic and a white Talk button.
+   Typing: the text on top, the tools under it, a white Send. */
+.comp { margin: 0 auto 14px; width: calc(100% - 48px); max-width: 740px; border: 0; border-radius: 30px; padding: 8px; gap: 0; background: var(--glass); backdrop-filter: blur(30px); box-shadow: var(--rim), 0 18px 40px #0007; flex-direction: row; flex-wrap: wrap; align-items: center; }
+.comp .chips { order: -1; width: 100%; padding: 4px 6px 8px; }
+.comp:not(.typing) .crow { display: contents; }
+.comp:not(.typing) #add { order: 0; }
+.comp textarea { order: 1; flex: 1; min-width: 0; padding: 9px 8px; font-size: 15.5px; }
+.comp:not(.typing) .crow > * { order: 2; }
+.comp:not(.typing) .gap { display: none; }
+.comp.typing { flex-direction: column; align-items: stretch; }
+.comp.typing textarea { order: 0; } .comp.typing .crow { order: 1; }
+.comp.typing textarea { padding: 8px 10px 4px; }
+.comp.typing .crow { margin: 8px 0 0; }
+.comp #add { width: 40px; height: 40px; background: var(--hover); color: var(--text); }
+.comp .ib { width: 34px; height: 34px; }
+.comp .sendb, .comp #talk { width: 40px; height: 40px; background: var(--accent); color: var(--on-accent); box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 35%, transparent); }
+.comp .sendb.stop { background: var(--accent); color: var(--on-accent); }
+.comp .sendb:disabled { box-shadow: none; }
+.comp:not(.typing):not(.busy) #send { display: none; }
+.comp.typing #mic:not(.live), .comp.typing #talk:not([aria-pressed="true"]), .comp.busy #talk:not([aria-pressed="true"]) { display: none; }
+.comp #talk[aria-pressed="true"] { background: var(--bad); color: #fff; }

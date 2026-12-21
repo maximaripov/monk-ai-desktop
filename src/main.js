@@ -31,6 +31,11 @@ const ICONS = {
   // The phone's SF 'brain' as two lobes with folds.
   brain: svg('<path d="M12 5.5a3 3 0 0 0-5.6-1.2A3 3 0 0 0 4 9a3 3 0 0 0 .5 5.5A3.2 3.2 0 0 0 8 19.5a3 3 0 0 0 4-1z"/><path d="M12 5.5a3 3 0 0 1 5.6-1.2A3 3 0 0 1 20 9a3 3 0 0 1-.5 5.5 3.2 3.2 0 0 1-3.5 5 3 3 0 0 1-4-1z"/><path d="M12 5.5v13M8 9.5c1.2 0 2 .8 2 2M16 9.5c-1.2 0-2 .8-2 2"/>', 18),
   chev: svg('<path d="M6 9l6 6 6-6"/>', 14),
+  menu: svg('<path d="M5 9h14M5 15h9"/>', 19),
+  chat: svg('<path d="M4 5h16v11H9l-5 4z"/>', 21),
+  people: svg('<circle cx="9" cy="7.5" r="3.5"/><path d="M2 20c1-4 4-6 7-6s6 2 7 6M16 4a3.5 3.5 0 0 1 0 7M18 14c2 1 3 3 4 6"/>', 21),
+  shield: svg('<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>', 21),
+  x: svg('<path d="M6 6l12 12M18 6L6 18"/>', 15),
 };
 const mark = (s) => `<svg width="${s}" height="${s}" viewBox="0 0 100 100" overflow="visible" aria-hidden="true"><g transform="translate(50 50) scale(1.12) translate(-50 -50)" fill="none" stroke="currentColor" stroke-width="6.31" stroke-linecap="round" stroke-linejoin="round"><path d="M 70.31 65.17 L 58.09 50.00 L 66.27 31.43"/><path d="M 26.70 60.01 L 45.95 57.01 L 57.94 73.38"/><path d="M 52.98 24.82 L 45.95 42.99 L 25.78 45.19"/></g></svg>`;
 for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = ICONS[el.dataset.icon];
@@ -65,24 +70,47 @@ function ask(title, body, yes) {
 }
 addEventListener('keydown', (e) => e.key === 'Escape' && !$('modal').classList.contains('hidden') && $('modal-no').click());
 
-// ---------- views ----------
-function showChats() {
-  $('side-set').classList.add('hidden');
-  $('m-set').classList.add('hidden');
-  $('side-chats').classList.remove('hidden');
-  $('m-chat').classList.remove('hidden');
+// ---------- views (d3, owner 2026-12-20): the phone's five tabs in a capsule, past chats over a blurred chat ----------
+const TABS = { chat: 'm-chat', agents: 'm-agents', mem: 'm-mem', priv: 'm-set', set: 'm-set' };
+const PRIV = new Set(['web', 'vault', 'cmds', 'data']);
+let tab = 'chat';
+function showTab(t, home = true) {
+  tab = t;
+  pastChats(false);
+  for (const id of new Set(Object.values(TABS))) $(id).classList.toggle('hidden', id !== TABS[t]);
+  for (const b of document.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === t);
+  if (home && (t === 'set' || t === 'priv')) {
+    for (const p of document.querySelectorAll('#m-set .page')) p.classList.toggle('hidden', p.id !== `p-home-${t}`);
+  }
+  if (t === 'agents') drawAgents();
+  if (t === 'mem') loadMemory();
+  if (t === 'chat') $('text').focus();
 }
 function showPage(k) {
-  $('side-chats').classList.add('hidden');
-  $('m-chat').classList.add('hidden');
-  $('side-set').classList.remove('hidden');
-  $('m-set').classList.remove('hidden');
-  for (const p of document.querySelectorAll('.page')) p.classList.toggle('hidden', p.id !== `p-${k}`);
-  for (const b of document.querySelectorAll('[data-page]')) b.classList.toggle('sel', b.dataset.page === k);
+  showTab(PRIV.has(k) ? 'priv' : 'set', false);
+  for (const p of document.querySelectorAll('#m-set .page')) p.classList.toggle('hidden', p.id !== `p-${k}`);
 }
-$('settings').onclick = () => showPage('model');
-$('backchats').onclick = showChats;
+const showChats = () => showTab('chat');
+for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => showTab(b.dataset.tab);
 for (const b of document.querySelectorAll('[data-page]')) b.onclick = () => showPage(b.dataset.page);
+for (const b of document.querySelectorAll('[data-back]')) b.onclick = () => showTab(tab);
+
+function pastChats(open) {
+  $('side-chats').classList.toggle('hidden', !open);
+  $('scrim').classList.toggle('hidden', !open);
+  document.querySelector('.app').classList.toggle('blurred', open);
+  if (open) { $('search').value = ''; drawChats(); $('search').focus(); }
+}
+$('pastbtn').onclick = () => pastChats(true);
+$('scrim').onclick = () => pastChats(false);
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('side-chats').classList.contains('hidden')) return pastChats(false);
+  if (!e.ctrlKey || e.altKey) return;
+  const t = ['chat', 'agents', 'mem', 'priv', 'set'][Number(e.key) - 1];
+  if (t) { e.preventDefault(); showTab(t); }
+  else if (e.key.toLowerCase() === 'k') { e.preventDefault(); showTab('chat'); pastChats(true); }
+  else if (e.key.toLowerCase() === 'n') { e.preventDefault(); $('newchat').click(); }
+});
 
 // ---------- model ----------
 let busy = false;
@@ -221,6 +249,27 @@ async function loadAgents() {
   if (JSON.stringify(next) === JSON.stringify(agents) && $('who').innerHTML) return;
   agents = next;
   updateWho();
+}
+
+function drawAgents() {
+  const all = [{ id: null, name: 'Monk AI', about: 'Your own AI, with your memories.' }, ...agents];
+  $('agrid').innerHTML = all.map((a) => `<button class="acard" data-agent="${esc(a.id ?? '')}">${a.id ? face(a, 52) : `<span class="mark">${mark(44)}</span>`}<span><b>${esc(a.name)}</b><span>${esc(a.about ?? 'Start a chat')}</span></span></button>`).join('');
+  for (const b of $('agrid').querySelectorAll('[data-agent]')) b.onclick = () => { showTab('chat'); pickAgent(b.dataset.agent || null); };
+}
+
+async function loadMemory() {
+  const mem = await invoke('memory_list');
+  const when = (ms) => (ms ? new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+  $('memlist').innerHTML = mem.length
+    ? mem.map((m) => `<div class="mcard">${m.assistant_id && agentOf(m.assistant_id) ? face(agentOf(m.assistant_id), 30) : `<span class="mark cm">${mark(22)}</span>`}<div class="rt"><b>${esc(m.fact)}</b><span>${esc([m.category, when(m.created_at)].filter(Boolean).join(' · '))}</span></div><button class="ib" data-forget="${esc(m.id)}" aria-label="Forget this" title="Forget this">${ICONS.x}</button></div>`).join('')
+    : '<p class="foot">Nothing yet. Monk AI remembers facts you tell it in a chat.</p>';
+  for (const b of $('memlist').querySelectorAll('[data-forget]')) {
+    b.onclick = async () => {
+      if (!(await ask('Forget this?', 'It is removed here and on your phone.', 'Forget'))) return;
+      await invoke('memory_delete', { id: b.dataset.forget }).catch((e) => showErr(String(e)));
+      loadMemory();
+    };
+  }
 }
 
 function updateWho() {
@@ -408,6 +457,7 @@ const tidy = (s) => s.replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n */g, '\n').rep
 const ext = (name) => name.toLowerCase().split('.').pop() ?? '';
 function drawChips() {
   $('chips').classList.toggle('hidden', !pending.length);
+  haloShape();
   $('chips').innerHTML = pending
     .map((a, i) => `<div class="fchip">${a.kind === 'image' ? `<img src="${a.data}" alt="" />` : '📄'}<span>${esc(a.name)}</span><button type="button" data-drop="${i}" aria-label="Remove ${esc(a.name)}">×</button></div>`)
     .join('');
@@ -498,6 +548,8 @@ $('search').oninput = drawChats;
 
 async function openChat(id) {
   chatId = id || null;
+  if (tab !== 'chat') showTab('chat');
+  pastChats(false);
   $('log').replaceChildren();
   if (chatId) agentId = chats.find((c) => c.id === chatId)?.assistant_id ?? null;
   updateWho();
@@ -509,8 +561,11 @@ async function openChat(id) {
   scrollDown();
 }
 $('newchat').onclick = () => { agentId = null; openChat(null); };
+$('newchat2').onclick = () => $('newchat').click();
 
-const grow = () => { $('text').style.height = 'auto'; $('text').style.height = `${$('text').scrollHeight}px`; };
+// Halo capsule: one row when empty, the text on top once there is something to send (owner, 2026-12-20).
+function haloShape() { $('say').classList.toggle('typing', !!$('text').value.trim() || pending.length > 0); }
+const grow = () => { haloShape(); $('text').style.height = 'auto'; $('text').style.height = `${$('text').scrollHeight}px`; };
 $('text').oninput = () => { grow(); $('send').disabled = !$('text').value.trim() && !chatBusy; };
 $('text').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!chatBusy) $('say').requestSubmit(); } };
 
@@ -559,6 +614,8 @@ loadWeb();
 // While a reply streams, Send turns into Stop, as on the phone.
 function busyButton(on) {
   $('send').classList.toggle('stop', on);
+  $('say').classList.toggle('busy', on);
+  haloShape();
   $('send').innerHTML = on ? ICONS.stop : ICONS.send;
   $('send').setAttribute('aria-label', on ? 'Stop' : 'Send');
   $('send').disabled = !on && !$('text').value.trim();

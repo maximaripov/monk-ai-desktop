@@ -8,36 +8,13 @@
     <script type="module" src="/main.js" defer></script>
   </head>
   <body>
-    <!-- Design Phase 4 (approved 2026-12-19): chats on the left, the chat like the phone, Settings as grouped pages. -->
+    <!-- Design d3 (owner, 2026-12-20): the phone on the desktop. No sidebar: past chats slide over a blurred chat,
+         and the phone's glass capsule tab bar sits at the bottom. -->
     <div class="app">
-      <nav class="side" id="side-chats" aria-label="Chats">
-        <div class="brand"><span class="mark" data-mark="22"></span>Monk AI</div>
-        <button class="nb" id="newchat"><span class="ic" data-icon="pen"></span><span class="tt">New chat</span></button>
-        <label class="srch"><span data-icon="search"></span><input id="search" placeholder="Search chats" autocomplete="off" /></label>
-        <div class="list" id="chatlist"></div>
-        <button class="nb" id="settings"><span class="ic" data-icon="gear"></span><span class="tt">Settings</span></button>
-      </nav>
-      <nav class="side hidden" id="side-set" aria-label="Settings">
-        <button class="nb" id="backchats"><span class="ic" data-icon="back"></span><span class="tt">Back to chats</span></button>
-        <div class="brand">Settings</div>
-        <div class="list">
-          <div class="sec">This computer</div>
-          <button class="nb" data-page="model"><span class="ic" data-icon="cpu"></span><span class="tt">Model</span></button>
-          <button class="nb" data-page="start"><span class="ic" data-icon="power"></span><span class="tt">Start and close</span></button>
-          <div class="sec">Your phone</div>
-          <button class="nb" data-page="pair"><span class="ic" data-icon="phone"></span><span class="tt">Pair your phone</span></button>
-          <button class="nb" data-page="away"><span class="ic" data-icon="cloud"></span><span class="tt">Away from home</span></button>
-          <div class="sec">Access</div>
-          <button class="nb" data-page="web"><span class="ic" data-icon="globe"></span><span class="tt">Web search</span></button>
-          <button class="nb" data-page="vault"><span class="ic" data-icon="folder"></span><span class="tt">Obsidian vault</span></button>
-          <button class="nb" data-page="cmds"><span class="ic" data-icon="term"></span><span class="tt">Commands</span></button>
-          <div class="sec">Your data</div>
-          <button class="nb" data-page="data"><span class="ic" data-icon="data"></span><span class="tt">Your data</span></button>
-        </div>
-      </nav>
-
       <main class="main" id="m-chat">
         <header class="hdr">
+          <button class="rb left" id="pastbtn" aria-label="Past chats" title="Past chats (Ctrl+K)" data-icon="menu"></button>
+          <button class="rb right" id="newchat2" aria-label="New chat" title="New chat (Ctrl+N)" data-icon="pen"></button>
           <!-- Agent in the middle, the model pill under it, as on the phone (owner, 2026-12-19). -->
           <div class="mid">
             <div class="pick">
@@ -74,9 +51,35 @@
         </form>
       </main>
 
+      <main class="main hidden" id="m-agents">
+        <section class="page wide"><h1>Agents</h1><p class="foot lead">Your phone's agents. Pick one to start a chat with it.</p><div class="agrid" id="agrid"></div></section>
+      </main>
+      <main class="main hidden" id="m-mem">
+        <section class="page"><h1>Memory</h1><p class="foot lead">What Monk AI knows about you. Shared with your phone.</p><div class="mlist" id="memlist"></div></section>
+      </main>
       <main class="main hidden" id="m-set">
+        <section class="page home" id="p-home-set"><h1>Settings</h1>
+        <div class="grp nav">
+          <div class="sec">This computer</div>
+          <button class="nb" data-page="model"><span class="ic" data-icon="cpu"></span><span class="tt">Model</span></button>
+          <button class="nb" data-page="start"><span class="ic" data-icon="power"></span><span class="tt">Start and close</span></button>
+          <div class="sec">Your phone</div>
+          <button class="nb" data-page="pair"><span class="ic" data-icon="phone"></span><span class="tt">Pair your phone</span></button>
+          <button class="nb" data-page="away"><span class="ic" data-icon="cloud"></span><span class="tt">Away from home</span></button>
+        </div>
+        </section>
+        <section class="page home hidden" id="p-home-priv"><h1>Privacy</h1><p class="foot lead">Everything stays on this computer and your phone. These are the only ways anything leaves.</p>
+        <div class="grp nav">
+          <div class="sec">Access</div>
+          <button class="nb" data-page="web"><span class="ic" data-icon="globe"></span><span class="tt">Web search</span></button>
+          <button class="nb" data-page="vault"><span class="ic" data-icon="folder"></span><span class="tt">Obsidian vault</span></button>
+          <button class="nb" data-page="cmds"><span class="ic" data-icon="term"></span><span class="tt">Commands</span></button>
+          <div class="sec">Your data</div>
+          <button class="nb" data-page="data"><span class="ic" data-icon="data"></span><span class="tt">Your data</span></button>
+                </div>
+        </section>
         <section class="page" id="p-model">
-          <h1>Model</h1>
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Model</h1>
           <h4>Running now</h4>
           <div class="grp"><div class="row"><div class="ml" id="running">No model running.</div><button class="btn ghost" id="stop">Stop</button></div></div>
           <p class="foot">Your phone uses this model when it is paired. Closing the window keeps it running in the tray.</p>
@@ -87,7 +90,7 @@
         </section>
 
         <section class="page" id="p-start">
-          <h1>Start and close</h1>
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Start and close</h1>
           <div class="grp">
             <div class="row"><div class="rt"><b>Start Monk AI when this computer starts</b><span>Opens in the tray with the last model you ran.</span></div><input type="checkbox" class="tg" id="autostart" /></div>
             <div class="row"><div class="rt"><b>Closing the window</b><span>Monk AI keeps running in the tray, so your phone can still use this computer. Quit from the tray menu.</span></div><span class="pill">Keeps running</span></div>
@@ -95,7 +98,7 @@
         </section>
 
         <section class="page" id="p-pair">
-          <h1>Pair your phone</h1>
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Pair your phone</h1>
           <div class="grp pad">
             <p>In Monk AI on your phone: <b>Settings › Your computer › Pair</b>. Then scan this code.</p>
             <div id="qr" class="qr hidden"></div>
@@ -106,7 +109,7 @@
         </section>
 
         <section class="page" id="p-away">
-          <h1>Away from home</h1>
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Away from home</h1>
           <div class="grp">
             <div class="row"><div class="rt"><b>Reach me away from home</b><span>Your phone can use this computer on mobile data or other Wi-Fi.</span></div><input type="checkbox" class="tg" id="away" /></div>
             <div class="row"><div class="rt"><b>Keep this computer awake</b><span>Only while away mode is on.</span></div><input type="checkbox" class="tg" id="awake" /></div>
@@ -116,7 +119,7 @@
         </section>
 
         <section class="page" id="p-web">
-          <h1>Web search</h1>
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Web search</h1>
           <h4>Search service</h4>
           <div class="grp" id="web-list"></div>
           <h4>Your key</h4>
@@ -126,7 +129,7 @@
         </section>
 
         <section class="page" id="p-vault">
-          <h1>Obsidian vault</h1>
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Obsidian vault</h1>
           <h4>Shared folder</h4>
           <div class="grp"><div class="row"><div class="rt"><b id="vault-path">No folder chosen.</b></div><button class="btn ghost" id="vault-pick">Choose folder</button></div></div>
           <div class="acts"><button class="btn ghost danger hidden" id="vault-clear">Stop sharing</button></div>
@@ -134,18 +137,33 @@
         </section>
 
         <section class="page" id="p-cmds">
-          <h1>Commands</h1>
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Commands</h1>
           <div class="grp"><div class="row"><div class="rt"><b>Allow commands from my phone</b><span>PowerShell, 60 seconds at most. Off by default.</span></div><input type="checkbox" class="tg" id="commands" /></div></div>
           <p class="foot">When on, your phone can run a PowerShell command here after you approve that exact command on the phone.</p>
         </section>
 
         <section class="page" id="p-data">
-          <h1>Your data</h1>
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Your data</h1>
           <div class="grp pad"><p>Your paired phone keeps its chats, memories, notes, reminders and agents in step with this computer, encrypted. This copy is also your backup: a new phone that pairs gets everything back.</p></div>
           <p id="keyfile" class="foot hidden">This computer's secure key store could not be used, so the keys are kept in a file in Monk AI's data folder, readable only by you.</p>
           <div class="acts"><button class="btn ghost danger" id="wipe">Delete synced data…</button></div>
         </section>
       </main>
+      <!-- Past chats: over the chat, which blurs behind it, as on the phone. -->
+      <div class="scrim hidden" id="scrim"></div>
+      <nav class="past hidden" id="side-chats" aria-label="Past chats">
+        <div class="brand">Past chats</div>
+        <button class="nb" id="newchat"><span class="ic" data-icon="pen"></span><span class="tt">New chat</span></button>
+        <label class="srch"><span data-icon="search"></span><input id="search" placeholder="Search chats" autocomplete="off" /></label>
+        <div class="list" id="chatlist"></div>
+      </nav>
+      <nav class="tabs" id="tabs" aria-label="Tabs">
+        <button data-tab="chat" class="on" aria-label="Chat" title="Chat (Ctrl+1)" data-icon="chat"></button>
+        <button data-tab="agents" aria-label="Agents" title="Agents (Ctrl+2)" data-icon="people"></button>
+        <button data-tab="mem" aria-label="Memory" title="Memory (Ctrl+3)" data-icon="brain"></button>
+        <button data-tab="priv" aria-label="Privacy" title="Privacy (Ctrl+4)" data-icon="shield"></button>
+        <button data-tab="set" aria-label="Settings" title="Settings (Ctrl+5)" data-icon="gear"></button>
+      </nav>
     </div>
     <footer class="sbar"><span id="sb-model"><i class="dot off"></i>No model running</span><span id="sb-away"></span><span class="right">Closing keeps Monk AI in the tray</span></footer>
 
