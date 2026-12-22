@@ -177,6 +177,12 @@ h4 { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: upp
 .grp.nav .nb { padding: 12px; font-size: 14.5px; }
 .grp.nav .sec { padding: 14px 12px 6px; }
 
+/* Monk+ (bought on the iPhone): shown only while the paired phone says it has it. */
+body:not(.has-plus) .plus, body:not(.has-plus) .ptag { display: none; }
+.grp.plus { display: flex; align-items: center; gap: 16px; padding: 16px 18px; margin-bottom: 14px; border-color: color-mix(in srgb, var(--text) 25%, transparent); background: linear-gradient(140deg, color-mix(in srgb, var(--text) 10%, var(--card)), var(--card) 70%); }
+.plus .rt b { font-weight: 650; font-size: 16px; }
+.ptag { font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--element); }
+
 .agrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
 .acard { display: flex; align-items: center; gap: 14px; padding: 18px; border-radius: 18px; border: 1px solid var(--line); background: var(--card); text-align: left; }
 .acard:hover { border-color: var(--muted); }

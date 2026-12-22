@@ -90,6 +90,7 @@ async fn status(shared: tauri::State<'_, Arc<Shared>>) -> Result<Value, String> 
         "qr": qr_svg(&code),
         "linkError": *shared.link_error.lock().await,
         "keyFile": shared.key_source == keys::KeySource::File,
+        "plus": shared.data_dir.join(PLUS_FILE).exists(),
         "imported": imported::load(&shared.data_dir).iter().map(|i| json!({ "name": i.name, "path": i.path, "exists": std::path::Path::new(&i.path).exists(), "about": i.about })).collect::<Vec<_>>(),
         "models": MODELS.iter().map(|m| json!({ "id": m.0, "name": m.1, "downloaded": downloaded.contains(&m.0), "sees": PROJECTORS.iter().any(|p| p.0 == m.0) })).collect::<Vec<_>>(),
     }))
@@ -257,9 +258,20 @@ async fn new_pairing(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), String
     // A new pairing key; the synced copy stays (it is sealed with the storage key).
     let k = keys::new_key();
     keys::save(&shared.vault, "pairing", &shared.data_dir, &k);
-    *shared.key.lock().await = k;
+    // The relay reconnects even if the Monk+ flag could not be removed.
+    let cleared = swap_key(&shared, k).await;
     shared.relay_kick.notify_one();
-    Ok(())
+    cleared
+}
+
+// Monk+ (bought on the phone): a flag file while the paired phone says it has it. A status badge only, locks nothing.
+pub(crate) const PLUS_FILE: &str = "plus.on";
+
+// New key and forgetting Monk+ both under the key lock, so the unpaired phone cannot set it again.
+pub(crate) async fn swap_key(shared: &Shared, k: crypto::Key) -> Result<(), String> {
+    let mut key = shared.key.lock().await;
+    *key = k;
+    flag(shared.data_dir.join(PLUS_FILE), false)
 }
 
 // Plan 7b: the chat window. Chats made here are records too, so they sync to the phone.

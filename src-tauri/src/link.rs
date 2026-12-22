@@ -83,6 +83,13 @@ pub(crate) async fn answer(shared: &Arc<Shared>, body: &str) -> Option<(crypto::
     let (tx, rx) = tokio::sync::mpsc::channel::<Value>(64);
     match req["op"].as_str() {
         Some("info") => {
+            // Missing (older phones) or not a boolean: leave it as it is. The key check skips a phone unpaired meanwhile.
+            if let Some(on) = req["body"]["plus"].as_bool() {
+                let now_key = shared.key.lock().await;
+                if *now_key == key {
+                    let _ = crate::flag(shared.data_dir.join(crate::PLUS_FILE), on);
+                }
+            }
             let st = shared.state.lock().await;
             let _ = tx.try_send(json!({ "model": st.model_name, "contextTokens": crate::llama::CONTEXT_TOKENS, "ready": st.server.is_some() }));
         }
@@ -321,6 +328,32 @@ mod tests {
         let s = store();
         let r = sync_lines(&s, "sync.push", &json!({ "records": [{ "table": "settings", "id": "x", "updated_at": 1, "deleted": 0, "data": {} }] }));
         assert!(r[0]["error"].is_string());
+    }
+
+    #[tokio::test]
+    async fn info_sets_monk_plus_and_unpairing_clears_it() {
+        let (old, new) = ([7u8; 32], [8u8; 32]);
+        let shared = crate::tests::shared(old);
+        let dir = shared.data_dir.clone();
+        std::fs::create_dir_all(&dir).unwrap();
+        let on = || dir.join(crate::PLUS_FILE).exists();
+        let info = |key: crypto::Key, id: &str, body: Value| {
+            let shared = shared.clone();
+            let sealed = crypto::seal(&key, json!({ "t": now_ms(), "id": id, "op": "info", "body": body }).to_string().as_bytes());
+            async move { answer(&shared, &sealed).await.is_some() }
+        };
+        assert!(info(old, "1", json!({})).await && !on());
+        assert!(info(old, "2", json!({ "plus": true })).await && on());
+        assert!(info(old, "3", json!({})).await && on());
+        assert!(info(old, "4", json!({ "plus": "false" })).await && on());
+        assert!(!info(new, "5", json!({ "plus": false })).await && on());
+        assert!(info(old, "6", json!({ "plus": false })).await && !on());
+        assert!(info(old, "7", json!({})).await && !on());
+        assert!(info(old, "8", json!({ "plus": true })).await && on());
+        crate::swap_key(&shared, new).await.unwrap();
+        assert!(!on());
+        assert!(!info(old, "9", json!({ "plus": true })).await && !on());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

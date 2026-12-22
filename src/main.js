@@ -140,6 +140,7 @@ let lastStatus = null;
 async function refresh() {
   const s = await invoke('status');
   lastStatus = s;
+  document.body.classList.toggle('has-plus', s.plus === true);
   drawPill();
   $('running').innerHTML = s.loading
     ? `${logo('')}<div class="rt"><b>Loading the model…</b></div>`
@@ -277,7 +278,7 @@ async function loadMemory() {
 
 function updateWho() {
   const a = agentOf(agentId);
-  $('who').innerHTML = `${a ? face(a, 22) : `<span class="mark cm">${mark(18)}</span>`}<span>${esc(a ? a.name : 'Monk AI')}</span>${ICONS.chev}`;
+  $('who').innerHTML = `${a ? face(a, 22) : `<span class="mark cm">${mark(18)}</span>`}<span>${esc(a ? a.name : 'Monk AI')}</span>${a ? '' : '<b class="ptag">Monk+</b>'}${ICONS.chev}`;
   $('text').placeholder = `Message ${a ? a.name : 'Monk AI'}`;
   if (!chatId) showEmpty();
 }
