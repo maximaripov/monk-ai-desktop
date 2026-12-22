@@ -19,6 +19,20 @@ pub fn port() -> u16 {
 }
 const MAX_AGE_MS: i64 = 120_000;
 
+// What the owner calls this computer, shown on the phone's Monk+ page. Windows sets COMPUTERNAME; a Mac has `hostname`.
+fn computer_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        std::env::var("COMPUTERNAME")
+            .ok()
+            .or_else(|| {
+                let out = std::process::Command::new("hostname").output().ok()?;
+                Some(String::from_utf8_lossy(&out.stdout).trim().trim_end_matches(".local").to_string())
+            })
+            .unwrap_or_default()
+    })
+}
+
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
@@ -91,7 +105,7 @@ pub(crate) async fn answer(shared: &Arc<Shared>, body: &str) -> Option<(crypto::
                 }
             }
             let st = shared.state.lock().await;
-            let _ = tx.try_send(json!({ "model": st.model_name, "contextTokens": crate::llama::CONTEXT_TOKENS, "ready": st.server.is_some() }));
+            let _ = tx.try_send(json!({ "model": st.model_name, "contextTokens": crate::llama::CONTEXT_TOKENS, "ready": st.server.is_some(), "name": computer_name(), "commands": crate::tasks::commands_allowed(&shared.data_dir) }));
         }
         Some("chat") => {
             let target = shared.state.lock().await.server.as_ref().map(|s| (s.port, s.api_key.clone()));
