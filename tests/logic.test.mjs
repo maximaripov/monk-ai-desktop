@@ -1,6 +1,6 @@
 // node tests/logic.test.mjs
 import assert from 'node:assert/strict';
-import { agendaParts, axis, buckets, itemsOf, newest, nextTime, setItem, settle, shares, short, speakParts } from '../src/logic.js';
+import { agendaParts, axis, buckets, DEFAULT_TUNING, itemsOf, newest, nextTime, samplingOf, setItem, settle, shares, short, speakParts, tuningOf, withTuning } from '../src/logic.js';
 
 const at = (d, h = 9) => new Date(2026, 11, d, h).getTime(); // December 2026; the 22nd is a Tuesday
 const now = at(22);
@@ -37,3 +37,10 @@ for (const full of [
   for (let i = 1; i <= full.length; i++) assert.deepEqual(speakParts(full.slice(0, i), false), all.slice(0, speakParts(full.slice(0, i), false).length), full.slice(0, i));
 }
 console.log('logic ok');
+
+// Model settings: only changed values are kept, and a model back on the defaults leaves the list.
+const tuned = withTuning({}, 'Qwen3 8B', { ...DEFAULT_TUNING, temperature: 0.2, same: true });
+assert.deepEqual(tuned, { 'Qwen3 8B': { temperature: 0.2, same: true } });
+assert.equal(tuningOf(tuned, 'Qwen3 8B').context, 8192);
+assert.deepEqual(withTuning(tuned, 'Qwen3 8B', DEFAULT_TUNING), {});
+assert.deepEqual([samplingOf(tuningOf(tuned, 'Qwen3 8B')).seed, samplingOf(DEFAULT_TUNING).seed], [42, -1]);

@@ -105,7 +105,7 @@ pub(crate) async fn answer(shared: &Arc<Shared>, body: &str) -> Option<(crypto::
                 }
             }
             let st = shared.state.lock().await;
-            let _ = tx.try_send(json!({ "model": st.model_name, "contextTokens": crate::llama::CONTEXT_TOKENS, "ready": st.server.is_some(), "name": computer_name(), "commands": crate::tasks::commands_allowed(&shared.data_dir) }));
+            let _ = tx.try_send(json!({ "model": st.model_name, "contextTokens": st.server.as_ref().map_or(crate::llama::CONTEXT_TOKENS, |s| s.context), "ready": st.server.is_some(), "name": computer_name(), "commands": crate::tasks::commands_allowed(&shared.data_dir) }));
         }
         Some("chat") => {
             let target = shared.state.lock().await.server.as_ref().map(|s| (s.port, s.api_key.clone()));
@@ -205,6 +205,19 @@ fn to_openai(b: &Value) -> Value {
     }
     if let Some(v) = b["dry_penalty_last_n"].as_i64() {
         out["dry_penalty_last_n"] = json!(if v < 0 { 131_072 } else { v });
+    }
+    // Model settings, the phone's and this computer's.
+    for (k, to, low, high) in [("top_p", "top_p", 0.0, 1.0), ("min_p", "min_p", 0.0, 1.0), ("penalty_repeat", "repeat_penalty", 1.0, 2.0)] {
+        if let Some(v) = b[k].as_f64() {
+            out[to] = json!(v.clamp(low, high));
+        }
+    }
+    if let Some(v) = b["top_k"].as_i64() {
+        out["top_k"] = json!(v.clamp(0, 1000));
+    }
+    // -1 means a new one each time, which is also what leaving it out does.
+    if let Some(v) = b["seed"].as_u64() {
+        out["seed"] = json!(v.min(u32::MAX as u64 - 1));
     }
     out["max_tokens"] = json!(b["n_predict"].as_u64().unwrap_or(1024).min(4096));
     out["chat_template_kwargs"] = json!({ "enable_thinking": b["enable_thinking"].as_bool().unwrap_or(false) });
@@ -390,6 +403,9 @@ mod tests {
         assert_eq!(o["chat_template_kwargs"]["enable_thinking"], true);
         assert!(o["slot_id"].is_null() && o["model"].is_null());
         assert!(o["reasoning_format"].is_null());
+        let t = to_openai(&json!({ "messages": [], "top_p": 0.9, "top_k": 20, "min_p": 0.1, "penalty_repeat": 9.0, "seed": 42 }));
+        assert_eq!((t["top_p"].as_f64(), t["top_k"].as_i64(), t["min_p"].as_f64(), t["repeat_penalty"].as_f64(), t["seed"].as_u64()), (Some(0.9), Some(20), Some(0.1), Some(2.0), Some(42)));
+        assert!(to_openai(&json!({ "messages": [], "seed": -1 }))["seed"].is_null());
         let j = to_openai(&json!({ "messages": [], "response_format": { "type": "json_schema" } }));
         assert_eq!(j["reasoning_format"], "deepseek");
     }

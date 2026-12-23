@@ -224,5 +224,14 @@
     <div class="modal hidden" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="box"><h3 id="modal-title"></h3><p id="modal-body"></p><div class="acts end"><button class="btn ghost" id="modal-no">Cancel</button><button class="btn bad" id="modal-yes"></button></div></div>
     </div>
+
+    <div class="modal hidden" id="tune" role="dialog" aria-modal="true" aria-labelledby="tune-name">
+      <div class="box tune">
+        <div class="thead"><span id="tune-logo"></span><div class="rt"><b id="tune-name"></b><span>Only this model. Saved on this computer.</span></div><button class="rb" id="tune-close" aria-label="Close without saving">✕</button></div>
+        <div class="tbody" id="tune-body"></div>
+        <p class="foot" id="tune-note" aria-live="polite"></p>
+        <div class="acts end"><button class="btn ghost" id="tune-undo">Undo changes</button><button class="btn ghost" id="tune-reset">Reset to default</button><button class="btn" id="tune-done">Done</button></div>
+      </div>
+    </div>
   </body>
 </html>

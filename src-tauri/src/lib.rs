@@ -103,7 +103,7 @@ async fn status(shared: tauri::State<'_, Arc<Shared>>) -> Result<Value, String> 
 }
 
 #[tauri::command]
-async fn start_model(shared: tauri::State<'_, Arc<Shared>>, path: String, name: String) -> Result<(), String> {
+async fn start_model(shared: tauri::State<'_, Arc<Shared>>, path: String, name: String, context: Option<u32>) -> Result<(), String> {
     {
         let mut st = shared.state.lock().await;
         if st.loading {
@@ -114,7 +114,7 @@ async fn start_model(shared: tauri::State<'_, Arc<Shared>>, path: String, name: 
         st.server = None;
         st.model_name = None;
     }
-    let r = llama::start(&llama::binary_in(&shared.resource_dir), &PathBuf::from(&path)).await;
+    let r = llama::start(&llama::binary_in(&shared.resource_dir), &PathBuf::from(&path), llama::context_or_default(context)).await;
     let mut st = shared.state.lock().await;
     st.loading = false;
     let server = r?;
@@ -492,7 +492,7 @@ fn chat_stop() {
 }
 
 #[tauri::command]
-async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>, think: Option<bool>, web: Option<bool>, today: Option<String>, files: Option<Vec<Value>>, talk: Option<bool>) -> Result<Value, String> {
+async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>, think: Option<bool>, web: Option<bool>, today: Option<String>, files: Option<Vec<Value>>, talk: Option<bool>, tuning: Option<Value>) -> Result<Value, String> {
     let sent_ms = now_ms();
     STOP.store(false, Ordering::SeqCst);
     let (port, api_key, model, can_see) = {
@@ -579,7 +579,14 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
         let _ = app.emit("chat-token", json!({ "id": id, "token": t }));
         drop(tx);
     } else if !STOP.load(Ordering::SeqCst) {
-        tauri::async_runtime::spawn(link::chat(port, api_key, json!({ "messages": prompt, "enable_thinking": think.unwrap_or(false), "n_predict": 1024, "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": -1 }), tx));
+        let mut body = json!({ "messages": prompt, "enable_thinking": think.unwrap_or(false), "n_predict": 1024, "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": -1 });
+        // Model settings from the window; link.rs keeps each value in range.
+        for k in ["n_predict", "temperature", "top_p", "top_k", "min_p", "penalty_repeat", "seed"] {
+            if let Some(v) = tuning.as_ref().map(|t| &t[k]).filter(|v| v.is_number()) {
+                body[k] = v.clone();
+            }
+        }
+        tauri::async_runtime::spawn(link::chat(port, api_key, body, tx));
     }
     let mut reply = fixed.unwrap_or_default();
     let (mut tokens, mut first_ms) = (0usize, 0i64);
@@ -812,7 +819,7 @@ pub fn run() {
                 let name = std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 tauri::async_runtime::spawn(async move {
                     shared.state.lock().await.loading = true;
-                    let r = llama::start(&llama::binary_in(&shared.resource_dir), &PathBuf::from(&path)).await;
+                    let r = llama::start(&llama::binary_in(&shared.resource_dir), &PathBuf::from(&path), llama::CONTEXT_TOKENS).await;
                     let mut st = shared.state.lock().await;
                     st.loading = false;
                     if let Ok(s) = r {

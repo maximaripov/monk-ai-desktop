@@ -1,5 +1,5 @@
 import { face } from './face.js';
-import { settle } from './logic.js';
+import { DEFAULT_TUNING, samplingOf, settle, tuningOf, withTuning } from './logic.js';
 import * as pages from './pages.js';
 import { caption, speaker } from './talk.js';
 
@@ -224,6 +224,112 @@ async function refresh() {
   );
 }
 
+// ---------- model settings (over the chat; the phone's ModelSettings.tsx) ----------
+const TUNING = 'monk.tuning';
+const tunings = () => JSON.parse(localStorage.getItem(TUNING) ?? '{}');
+const BASIC = [
+  { k: 'context', title: 'Context window', desc: 'How much of the chat it can remember at once. A bigger one needs more memory.', opts: [[8192, '8k'], [16384, '16k'], [32768, '32k']], show: (v) => `${v / 1024}k` },
+  { k: 'temperature', title: 'Temperature', desc: 'How freely it picks its words.', min: 0, max: 1.5, step: 0.1, ends: ['Exact', 'Creative'] },
+  { k: 'answer', title: 'Longest answer', desc: 'Where it stops, even mid-answer. Thinking counts too.', opts: [[512, 'Short'], [1024, 'Normal'], [2048, 'Long']], show: (v) => `${v.toLocaleString('en-US')} tokens` },
+  { k: 'think', title: 'Think before answering', desc: 'Slower, better on hard questions. Counts for every model that can think.' },
+];
+const MORE = [
+  { k: 'topP', title: 'Top P', desc: 'Only considers the likeliest words that add up to this share. Lower is safer and plainer.', min: 0.05, max: 1, step: 0.05, ends: ['Safe words', 'Any word'] },
+  { k: 'topK', title: 'Top K', desc: 'How many words it chooses from each time. Lower keeps it on track.', min: 1, max: 100, step: 1, ends: ['1 word', '100 words'] },
+  { k: 'minP', title: 'Min P', desc: 'Skips words that are much less likely than the best one. Higher cuts more odd words.', min: 0, max: 0.5, step: 0.01, ends: ['Skip none', 'Skip most'] },
+  { k: 'repeat', title: 'Repeat penalty', desc: 'Raise it if answers repeat themselves.', min: 1, max: 1.5, step: 0.05, ends: ['Off', 'Strong'] },
+  { k: 'same', title: 'Same answer every time', desc: 'The same question gets the same answer.' },
+];
+function openTune(name) {
+  const canThink = !$('think').classList.contains('hidden');
+  const from = { ...tuningOf(tunings(), name), think: thinkOn };
+  const usual = { ...DEFAULT_TUNING, think: canThink ? false : thinkOn };
+  let t = { ...from };
+  let more = false;
+  const same = (a) => Object.keys(t).every((k) => t[k] === a[k]);
+  const places = (x) => (x.step >= 1 ? 0 : x.step >= 0.1 ? 1 : 2);
+  const foot = () => {
+    $('tune-undo').classList.toggle('hidden', same(from));
+    $('tune-reset').disabled = same(usual);
+    $('tune-note').textContent = t.context !== from.context ? 'The model restarts when you click Done. It takes a few seconds and stops an answer your phone is waiting for.' : '';
+  };
+  const box = (x) => {
+    const el = document.createElement('div');
+    el.className = 'tbox';
+    const show = () => (x.show ? x.show(t[x.k]) : x.step ? t[x.k].toFixed(places(x)) : '');
+    el.innerHTML = `<div class="top">${x.title}<span>${show()}</span></div><p>${x.desc}</p>`;
+    const value = el.querySelector('.top span');
+    if (x.opts) {
+      const seg = document.createElement('div');
+      seg.className = 'seg';
+      seg.setAttribute('role', 'tablist');
+      seg.setAttribute('aria-label', x.title);
+      for (const [v, text] of x.opts) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = text;
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-selected', String(t[x.k] === v));
+        b.onclick = () => {
+          t[x.k] = v;
+          for (const o of seg.children) o.setAttribute('aria-selected', String(o === b));
+          value.textContent = show();
+          foot();
+        };
+        seg.append(b);
+      }
+      el.append(seg);
+    } else {
+      const inp = document.createElement('input');
+      inp.setAttribute('aria-label', x.title);
+      if (x.step) {
+        Object.assign(inp, { type: 'range', min: x.min, max: x.max, step: x.step });
+        inp.value = t[x.k];
+        inp.oninput = () => { t[x.k] = Number(Number(inp.value).toFixed(places(x))); value.textContent = show(); foot(); };
+        el.append(inp);
+        el.insertAdjacentHTML('beforeend', `<div class="ends"><span>${x.ends[0]}</span><span>${x.ends[1]}</span></div>`);
+      } else {
+        Object.assign(inp, { type: 'checkbox', className: 'tg', checked: t[x.k] });
+        inp.onchange = () => { t[x.k] = inp.checked; foot(); };
+        value.replaceWith(inp);
+      }
+    }
+    return el;
+  };
+  const draw = () => {
+    $('tune-body').replaceChildren(
+      ...BASIC.filter((x) => x.k !== 'think' || canThink).map(box),
+      button(more ? 'Fewer settings' : 'More settings', true, () => { more = !more; draw(); }),
+      ...(more ? MORE.map(box) : []),
+    );
+    foot();
+  };
+  $('tune-logo').innerHTML = bareLogo(name, lastStatus?.imported?.find((i) => i.name === name)?.about);
+  $('tune-name').textContent = name;
+  draw();
+  $('tune').classList.remove('hidden');
+  $('tune-done').focus();
+  const close = () => $('tune').classList.add('hidden');
+  $('tune-close').onclick = close;
+  $('tune-undo').onclick = () => { t = { ...from }; draw(); };
+  $('tune-reset').onclick = () => { t = { ...usual }; draw(); };
+  $('tune-done').onclick = () => {
+    const restart = t.context !== from.context && lastStatus?.model === name;
+    if (restart && (chatBusy || busy)) return void ($('tune-note').textContent = 'Wait for this answer to finish first.');
+    const { think, ...own } = t;
+    localStorage.setItem(TUNING, JSON.stringify(withTuning(tunings(), name, own)));
+    thinkOn = think;
+    localStorage.setItem('monk.think', think ? '1' : '0');
+    drawThink();
+    close();
+    const last = JSON.parse(localStorage.getItem(LAST) ?? 'null');
+    if (restart && last?.name === name) start(last.path, name);
+  };
+}
+// No return value: false would cancel the click, and the switches inside would not turn.
+$('tune').onclick = (e) => { if (e.target === $('tune')) $('tune-close').click(); };
+addEventListener('keydown', (e) => e.key === 'Escape' && !$('tune').classList.contains('hidden') && $('tune-close').click());
+
 // The last model run starts by itself at the next launch (owner, 2026-12-12).
 const LAST = 'monk.lastModel';
 
@@ -234,7 +340,7 @@ async function start(path, name) {
   const t = refresh();
   try {
     await t;
-    await invoke('start_model', { path, name });
+    await invoke('start_model', { path, name, context: tuningOf(tunings(), name).context });
   } catch (e) {
     note(String(e));
     localStorage.removeItem(LAST);
@@ -399,14 +505,16 @@ $('mpill').onclick = (e) => {
     '<div class="sec">Models on this computer</div>' +
     (rows.length ? '' : '<div class="sec" style="text-transform:none">None downloaded yet.</div>') +
     rows.map((x, i) => `<button class="nb${x.name === s.model ? ' on' : ''}" role="menuitem" data-i="${i}">${bareLogo(x.name, x.about)}<span class="tt">${esc(x.name)}</span>${x.name === s.model ? '<span class="ok">✓</span>' : ''}</button>`).join('') +
-    `<button class="nb" role="menuitem" data-set="1"><span class="bare">${ICONS.gear ?? ''}</span><span class="tt">Model settings</span></button>`;
+    (s.model ? `<button class="nb" role="menuitem" data-set="1"><span class="bare">${ICONS.gear ?? ''}</span><span class="tt">Model settings</span></button>` : '') +
+    '<button class="nb" role="menuitem" data-more="1"><span class="bare"></span><span class="tt">All models</span></button>';
   for (const b of m.querySelectorAll('[data-i]'))
     b.onclick = () => {
       m.classList.add('hidden');
       const x = rows[+b.dataset.i];
       if (x.name !== s.model && !busy && !s.loading) x.go();
     };
-  m.querySelector('[data-set]').onclick = () => { m.classList.add('hidden'); showPage('model'); };
+  m.querySelector('[data-set]')?.addEventListener('click', () => { m.classList.add('hidden'); openTune(s.model); });
+  m.querySelector('[data-more]').onclick = () => { m.classList.add('hidden'); showPage('model'); };
   $('whomenu').classList.add('hidden');
   m.classList.toggle('hidden');
 };
@@ -729,7 +837,7 @@ async function send(text, talk) {
   });
   try {
     const think = thinkOn && !$('think').classList.contains('hidden');
-    const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId, think, web: webOn && !!web.provider, today: new Date().toDateString(), files, talk: !!talk });
+    const r = await invoke('chat_send', { tuning: samplingOf(tuningOf(tunings(), lastStatus?.model)), conversationId: chatId, text, assistantId: chatId ? null : agentId, think, web: webOn && !!web.provider, today: new Date().toDateString(), files, talk: !!talk });
     chatId = r.id;
     // The saved text is the one shown and spoken: Talk cuts a long answer at a sentence end.
     answer = r.content ?? spoken(got);

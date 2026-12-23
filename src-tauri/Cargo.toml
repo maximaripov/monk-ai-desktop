@@ -1,6 +1,6 @@
 [package]
 name = "monk-desktop"
-version = "0.11.0"
+version = "0.12.0"
 description = "Monk AI for your computer: runs bigger models and lets your phone use them"
 authors = ["Monk AI"]
 edition = "2024"

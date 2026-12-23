@@ -5,6 +5,12 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub const CONTEXT_TOKENS: u32 = 8192;
+const CONTEXTS: [u32; 3] = [8192, 16_384, 32_768];
+
+// Only the sizes the Model settings offer; anything else is the usual one.
+pub fn context_or_default(asked: Option<u32>) -> u32 {
+    asked.filter(|n| CONTEXTS.contains(n)).unwrap_or(CONTEXT_TOKENS)
+}
 
 pub struct Server {
     child: Child,
@@ -13,6 +19,7 @@ pub struct Server {
     pub api_key: String,
     // True when the model was started with its image projector, so it can read photos.
     pub can_see: bool,
+    pub context: u32,
 }
 
 impl Drop for Server {
@@ -26,7 +33,7 @@ fn free_port() -> std::io::Result<u16> {
     Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
-pub async fn start(binary: &Path, model: &Path) -> Result<Server, String> {
+pub async fn start(binary: &Path, model: &Path, context: u32) -> Result<Server, String> {
     // An imported model's file may have moved since it was remembered.
     if !model.exists() {
         return Err("Model file not found.".into());
@@ -40,7 +47,7 @@ pub async fn start(binary: &Path, model: &Path) -> Result<Server, String> {
     };
     let mut cmd = Command::new(binary);
     cmd.arg("-m").arg(model)
-        .args(["-c", &CONTEXT_TOKENS.to_string(), "--host", "127.0.0.1", "--port", &port.to_string()])
+        .args(["-c", &context.to_string(), "--host", "127.0.0.1", "--port", &port.to_string()])
         // jinja: tool calling. reasoning none: thoughts stay in the text as <think>, which the phone already splits.
         .args(["--jinja", "--reasoning-format", "none", "-ngl", "99", "--api-key", &api_key])
         .stdout(Stdio::null())
@@ -57,7 +64,7 @@ pub async fn start(binary: &Path, model: &Path) -> Result<Server, String> {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let child = cmd.spawn().map_err(|e| format!("llama-server could not start: {e}"))?;
-    let mut server = Server { child, port, api_key, can_see };
+    let mut server = Server { child, port, api_key, can_see, context };
     let health = format!("http://127.0.0.1:{port}/health");
     let started = Instant::now();
     let client = reqwest::Client::new();
@@ -82,12 +89,22 @@ pub fn binary_in(resource_dir: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+mod context_tests {
+    #[test]
+    fn only_the_offered_sizes_count() {
+        assert_eq!(super::context_or_default(Some(16_384)), 16_384);
+        assert_eq!(super::context_or_default(Some(1_000_000)), super::CONTEXT_TOKENS);
+        assert_eq!(super::context_or_default(None), super::CONTEXT_TOKENS);
+    }
+}
+
+#[cfg(test)]
 mod missing_file_tests {
     // Review of model import: a remembered model whose file is gone must fail at once, not after two minutes.
     #[tokio::test]
     async fn a_missing_model_file_fails_at_once() {
         let t = std::time::Instant::now();
-        let r = super::start(std::path::Path::new("llama-server-not-here"), std::path::Path::new("gone.gguf")).await;
+        let r = super::start(std::path::Path::new("llama-server-not-here"), std::path::Path::new("gone.gguf"), super::CONTEXT_TOKENS).await;
         assert_eq!(r.err().as_deref(), Some("Model file not found."));
         assert!(t.elapsed().as_secs() < 2);
     }

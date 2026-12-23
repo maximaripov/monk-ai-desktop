@@ -409,7 +409,26 @@ input[type="time"] { font: inherit; color: var(--text); background: var(--elemen
 
 @media (max-width: 900px) { .ring { width: 210px; } .topics { gap: 6px; } }
 @media (prefers-reduced-motion: reduce) { .downline::before { animation: none; } .bars8 i, .ring circle { transition: none; } }
-.page .find input { height: 44px; border-radius: 999px; }
+.page .find { margin-bottom: 10px; }
+.page .find input { width: 100%; height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--text); font: inherit; color-scheme: light dark; }
+#hf-found { margin-bottom: 12px; }
 #mfilters { margin-bottom: 10px; }
 /* The chat starts below a capsule, so it does not cover the first message. */
 #m-chat:has(.floats > :not(.hidden)) .col { padding-top: 84px; }
+
+/* Model settings over the chat, as on the phone. */
+.modal .box.tune { width: 480px; max-height: calc(100% - 40px); display: flex; flex-direction: column; padding: 18px; }
+.thead { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.thead .rt { flex: 1; }
+.tbody { overflow-y: auto; display: grid; gap: 8px; min-height: 0; padding-right: 4px; }
+.tbox { background: var(--element); border-radius: 14px; padding: 12px 14px; }
+.tbox .top { display: flex; justify-content: space-between; gap: 12px; align-items: center; font-size: 14px; font-weight: 600; }
+.tbox .top span { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.tbox p { font-size: 12.5px; margin: 3px 0 0; }
+.tbox .seg { margin-top: 10px; background: var(--card); }
+.tbox input[type="range"] { width: 100%; margin: 12px 0 4px; accent-color: var(--accent); }
+.tbox .ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+.tbody > .btn { justify-self: start; }
+.thead .bare { display: block; width: 32px; height: 32px; }
+.thead .bare img, .thead .bare svg { display: block; width: 32px; height: 32px; object-fit: contain; }
+.thead .rb { position: static; width: 34px; height: 34px; flex: none; font-size: 13px; }
