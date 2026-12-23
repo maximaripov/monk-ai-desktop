@@ -1,8 +1,8 @@
 /* Graphite (2026-12-13): black and grey only. Same values as the phone's src/constants/theme.ts.
    Layout: design Phase 4, approved 2026-12-19 (mock in the vault: Attachments/Monk brand/monk-desktop-mock.html). */
-:root { --text: #0B0B0C; --bg: #F2F2F3; --card: #FFFFFF; --side: #E9E9EC; --element: #E5E5E8; --line: #D8D8DC; --muted: #5C5C62; --accent: #1C1C1E; --on-accent: #FFFFFF; --hover: #00000010; --good: #2E7D32; --bad: #C62828;
+:root { --text: #0B0B0C; --bg: #FFFFFF; --card: #F6F6F7; --side: #F2F2F3; --element: #EDEDEF; --line: #00000017; --muted: #5C5C62; --accent: #1C1C1E; --on-accent: #FFFFFF; --hover: #00000010; --good: #2E7D32; --bad: #C62828;
   font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", -apple-system, sans-serif; color: var(--text); background: var(--bg); }
-@media (prefers-color-scheme: dark) { :root { --text: #F2F2F7; --bg: #000000; --card: #1C1C1E; --side: #141416; --element: #2C2C2E; --line: #2C2C2E; --muted: #9A9AA1; --accent: #E5E5EA; --on-accent: #000000; --hover: #ffffff12; --good: #81C784; --bad: #EF7A7A; } }
+@media (prefers-color-scheme: dark) { :root { --text: #F2F2F7; --bg: #0f0f11; --card: #17171a; --side: #0f0f11; --element: #222226; --line: #ffffff17; --muted: #A1A1A8; --accent: #E5E5EA; --on-accent: #000000; --hover: #ffffff12; --good: #81C784; --bad: #EF7A7A; } }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { display: flex; flex-direction: column; }
@@ -12,6 +12,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 svg { display: block; }
 
 .app { flex: 1; display: flex; min-height: 0; position: relative; }
+/* The chat's grey, as on the phone (2026-12-22): charcoal at the top, slowly darker. Light mode stays white. It sits on
+   the frame that never scrolls, so it does not move with a page. */
+@media (prefers-color-scheme: dark) { .app { background: linear-gradient(to bottom, #212124 0%, #161618 50%, #0f0f11 100%); } }
 .brand { display: flex; align-items: center; gap: 10px; padding: 8px 10px 12px; font-weight: 650; font-size: 16px; }
 .nb { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; font-size: 14px; }
 .nb:hover { background: var(--hover); }

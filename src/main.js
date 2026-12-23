@@ -494,11 +494,11 @@ async function readOne(f) {
 }
 $('add').onclick = () => {
   if (pending.length >= MAX_ATTACHMENTS) return showErr(`Up to ${MAX_ATTACHMENTS} photos or files a message.`);
-  $('pick').click();
+  $('attach').click();
 };
-$('pick').onchange = async () => {
-  const files = [...$('pick').files].slice(0, MAX_ATTACHMENTS - pending.length);
-  $('pick').value = '';
+$('attach').onchange = async () => {
+  const files = [...$('attach').files].slice(0, MAX_ATTACHMENTS - pending.length);
+  $('attach').value = '';
   for (const f of files) {
     try {
       pending.push(await readOne(f));
