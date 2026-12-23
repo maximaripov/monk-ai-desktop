@@ -1,6 +1,7 @@
 // Monk AI for your computer (Plan 7a): runs a bigger model with llama.cpp and lets the paired phone use it
 // over the local network, end-to-end encrypted with a key shared by QR code.
 mod crypto;
+mod extra;
 mod keys;
 mod link;
 mod llama;
@@ -451,7 +452,7 @@ fn chat_stop() {
 }
 
 #[tauri::command]
-async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>, think: Option<bool>, web: Option<bool>, today: Option<String>, files: Option<Vec<Value>>) -> Result<Value, String> {
+async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, conversation_id: Option<String>, text: String, assistant_id: Option<String>, think: Option<bool>, web: Option<bool>, today: Option<String>, files: Option<Vec<Value>>, talk: Option<bool>) -> Result<Value, String> {
     let sent_ms = now_ms();
     STOP.store(false, Ordering::SeqCst);
     let (port, api_key, model, can_see) = {
@@ -503,6 +504,7 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
     let mut lookup: Option<String> = None;
     let mut fixed: Option<String> = None;
     let mut note = web::note(web_on).to_string();
+    let talk = talk.unwrap_or(false);
     if web_on && web::wants_web(&text) {
         match web_conf(&shared) {
             None => fixed = Some("Web search is not connected. Add a key in Settings > Web search.".into()),
@@ -525,6 +527,9 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
                 }
             }
         }
+    }
+    if talk {
+        note.push_str(chat::TALK_NOTE);
     }
     if let Some(sys) = prompt[0]["content"].as_str().map(|c| format!("{c}{note}")) {
         prompt[0]["content"] = json!(sys);
@@ -552,6 +557,11 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
             }
             tokens += 1;
             reply.push_str(t);
+            // Talk: the app ends a long answer at a sentence end, as on the phone. Dropping rx stops the model.
+            if let Some(cut) = chat::talk_cut(chat::answer(&reply), &text).filter(|_| talk) {
+                reply = cut;
+                break;
+            }
             let _ = app.emit("chat-token", json!({ "id": id, "token": t }));
         }
         if l["done"] == true {
@@ -569,12 +579,15 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
     if let Some(l) = &lookup {
         m.data["lookup"] = json!(l);
     }
+    let content = m.data["content"].clone();
     put(&shared, m)?;
-    Ok(json!({ "id": id, "tokens": tokens, "tps": tps, "secs": secs, "lookup": lookup }))
+    extra::count_usage(&shared.data_dir, sent_ms, &model, tokens);
+    Ok(json!({ "id": id, "content": content, "tokens": tokens, "tps": tps, "secs": secs, "lookup": lookup }))
 }
 
 #[tauri::command]
 fn wipe_synced(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), String> {
+    let _ = std::fs::remove_file(shared.data_dir.join("usage.jsonl"));
     shared.store.lock().map_err(|_| "The synced data is not available.".to_string())?.wipe().map_err(|e| e.to_string())
 }
 
@@ -782,7 +795,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![agent_list, memory_list, memory_delete, chat_stop, web_get, web_set, web_clear, pdf_text, voice_state, voice_get, transcribe, speak,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_rename, chat_delete, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
+        .invoke_handler(tauri::generate_handler![extra::synced_list, extra::synced_save, extra::synced_delete, extra::usage_list, extra::news_search, extra::web_key_tail, extra::voice_delete, agent_list, memory_list, memory_delete, chat_stop, web_get, web_set, web_clear, pdf_text, voice_state, voice_get, transcribe, speak,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_rename, chat_delete, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.

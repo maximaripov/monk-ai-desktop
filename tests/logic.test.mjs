@@ -1,0 +1,30 @@
+// node tests/logic.test.mjs
+import assert from 'node:assert/strict';
+import { agendaParts, axis, buckets, itemsOf, newest, nextTime, setItem, settle, shares, short, speakParts } from '../src/logic.js';
+
+const at = (d, h = 9) => new Date(2026, 11, d, h).getTime(); // December 2026; the 22nd is a Tuesday
+const now = at(22);
+
+assert.equal(short(1500), '1.5k');
+assert.equal(short(999_999), '1M');
+assert.deepEqual(axis(1_400_000), [0, 500_000, 1_000_000, 1_500_000]);
+assert.equal(buckets([{ day: '2026-12-22', tokens: 5 }], 'week', now).list.at(-1).tokens, 5);
+assert.equal(shares([{ model: 'a', tokens: 1 }, { model: 'b', tokens: 3 }])[0].model, 'b');
+
+assert.equal(nextTime(at(1), 'daily', now), at(22));
+assert.equal(nextTime(at(18), 'weekly', now), at(25));
+const parts = agendaParts([{ at: at(22, 10) }, { at: at(25) }], now);
+assert.equal(parts[0].card.label, 'Today');
+assert.equal(parts[1].free, 'Tomorrow and Thursday are free');
+
+assert.deepEqual(itemsOf('a\n[x] b')[0], { line: 1, text: 'b', done: true });
+assert.equal(setItem('[ ] a\n[ ] b', 1, { done: true }), '[ ] a\n[x] b');
+assert.equal(setItem('[ ] a\n[ ] b', 0, null), '[ ] b');
+
+assert.deepEqual(settle('what is the', 'What is the weather.'), { sure: 'What is the', maybe: 'weather' });
+assert.ok(newest({ sure: 'word '.repeat(30).trim(), maybe: '' }).sure.startsWith('…'));
+assert.deepEqual(speakParts('Sure. Here is', false), ['Sure.']);
+assert.deepEqual(speakParts('Well that depends a lot on what', false), []);
+assert.deepEqual(speakParts('That depends a lot, on what you', false), ['That depends a lot,']);
+assert.deepEqual(speakParts('```js\nlet a = 1;', true), []);
+console.log('logic ok');
