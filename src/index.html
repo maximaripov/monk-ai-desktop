@@ -85,9 +85,17 @@
           <div class="grp"><div class="row"><div class="ml" id="running">No model running.</div><button class="btn ghost" id="stop">Stop</button></div></div>
           <p class="foot">Your phone uses this model when it is paired. Closing the window keeps it running in the tray.</p>
           <h4>Models</h4>
+          <div class="chips" id="mfilters" role="group" aria-label="Show"></div>
           <div class="grp" id="models"></div>
           <div class="acts"><button class="btn" id="pick">Import model…</button></div>
           <p class="foot" id="note">Any GGUF file works. Bigger models answer better and need more memory.</p>
+          <h4>Voice models</h4>
+          <div class="grp" id="vmodels"></div>
+          <p class="foot" id="vmnote">These turn your speech into text, on this computer.</p>
+          <h4>Monk AI's voice</h4>
+          <div class="chips" id="voices" role="group" aria-label="Monk AI's voice"></div>
+          <p class="foot">Tap a voice to hear it.</p>
+          <p class="foot">The list is checked for new models when you open this page. Only the list is fetched, from GitHub; nothing about you is sent.</p>
         </section>
 
         <section class="page" id="p-start">

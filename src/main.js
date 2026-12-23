@@ -92,6 +92,11 @@ function showTab(t, home = true) {
 function showPage(k) {
   showTab(PRIV.has(k) ? 'priv' : 'set', false);
   for (const p of document.querySelectorAll('#m-set .page')) p.classList.toggle('hidden', p.id !== `p-${k}`);
+  if (k === 'model') {
+    drawVoice();
+    // Newer models, when there are any; the page is already drawn with the last list.
+    invoke('models_refresh').then((changed) => changed && refresh(), () => {});
+  }
 }
 const showChats = () => showTab('chat');
 for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => showTab(b.dataset.tab);
@@ -137,6 +142,37 @@ function button(text, ghost, onclick, disabled) {
 }
 
 let lastStatus = null;
+// The phone's filters. New models come first, then the ones tested by hand; what is on this computer is always on top.
+const FILTERS = [['all', 'All'], ['here', 'On this computer'], ['vision', 'Reads images'], ['thinking', 'Thinks'], ['coding', 'Coding'], ['small', 'Under 2 GB']];
+let modelFilter = 'all';
+const isNew = (m) => !!m.added && Date.now() - Date.parse(m.added) < 90 * 86_400_000;
+const inFilter = (m) => modelFilter === 'all' || (modelFilter === 'here' ? m.downloaded : modelFilter === 'small' ? m.fileBytes < 2e9 : m.tags.includes(modelFilter));
+const shownModels = (all) => all.filter(inFilter).sort((a, b) => b.downloaded - a.downloaded || (b.added ?? '').localeCompare(a.added ?? '') || b.fileBytes - a.fileBytes);
+function modelFacts(m) {
+  const gb = (n) => `${(n / 1e9).toFixed(1)} GB`;
+  return [
+    m.downloaded ? 'On this computer' : gb(m.fileBytes + (m.mmproj?.fileBytes ?? 0)),
+    m.sees && 'Reads images',
+    m.tags.includes('thinking') && 'Thinks',
+    m.tags.includes('coding') && 'Coding',
+    `Needs about ${gb(m.requiredMemoryBytes)} of memory`,
+    m.notRecommended ? 'Not recommended' : isNew(m) && 'New',
+  ].filter(Boolean).join(' · ');
+}
+function drawFilters() {
+  $('mfilters').replaceChildren(
+    ...FILTERS.map(([id, text]) => {
+      const b = button(text, modelFilter !== id, () => {
+        modelFilter = id;
+        drawFilters();
+        refresh();
+      });
+      b.setAttribute('aria-pressed', String(modelFilter === id));
+      return b;
+    }),
+  );
+}
+drawFilters();
 async function refresh() {
   const s = await invoke('status');
   lastStatus = s;
@@ -149,16 +185,20 @@ async function refresh() {
       : '<div class="rt"><b>No model running.</b><span>Run one below so you can chat here and your phone can use it.</span></div>';
   $('stop').disabled = !s.running;
   // Same rule as the phone for a computer model: guess thinking support from the name.
-  $('think').classList.toggle('hidden', !/qwen3|r1|think/i.test(s.model ?? ''));
+  $('think').classList.toggle('hidden', !(s.models.find((m) => m.name === s.model)?.tags.includes('thinking') ?? /qwen3|r1|think/i.test(s.model ?? '')));
   $('sb-model').innerHTML = s.loading ? '<i class="dot wait"></i>Loading the model…' : s.model ? `<i class="dot"></i>${esc(s.model)} running` : '<i class="dot off"></i>No model running';
   $('addr').textContent = s.linkError ?? `This computer: ${s.ip}, port ${s.port}. If Windows asks, allow Monk AI on private networks.`;
   $('qr').innerHTML = s.qr;
   $('keyfile').classList.toggle('hidden', !s.keyFile);
   const off = busy || s.loading;
   $('models').replaceChildren(
-    ...s.models.map((m) => modelRow(m.name, (m.downloaded ? 'On this computer' : 'Not downloaded yet') + (m.sees ? ' · Reads images' : ''), [
-      button(s.model === m.name ? 'Running' : m.downloaded ? 'Run' : 'Download', s.model === m.name, () => (m.downloaded ? run(m) : get(m)), off || s.model === m.name),
-    ])),
+    ...shownModels(s.models).map((m) => {
+      const row = modelRow(m.name, modelFacts(m), [
+        button(s.model === m.name ? 'Running' : m.downloaded ? 'Run' : 'Download', s.model === m.name, () => (m.downloaded ? run(m) : get(m)), off || s.model === m.name),
+      ]);
+      if (m.notRecommended) row.title = m.notRecommended;
+      return row;
+    }),
     // Imported models: the app remembers where the file is; Remove only takes it off this list.
     ...s.imported.map((m) => {
       const rm = button('Remove', true, async () => {
@@ -209,7 +249,7 @@ async function get(m) {
   busy = false;
   refresh();
 }
-listen('download', (e) => note(`Downloading… ${gb(e.payload.got)}${e.payload.total ? ` of ${gb(e.payload.total)}` : ''}`));
+listen('download', (e) => !e.payload.id.startsWith('voice-') && note(`Downloading… ${gb(e.payload.got)}${e.payload.total ? ` of ${gb(e.payload.total)}` : ''}`));
 
 $('pick').onclick = async () => {
   const path = await open({ multiple: false, filters: [{ name: 'GGUF model', extensions: ['gguf'] }] });
@@ -782,8 +822,66 @@ async function record(onLevel) {
   return { stop, wav: wavP };
 }
 
+// ---------- voice models and voices (Model page) ----------
+const SPEECH_KINDS = [['speech-tiny', 'Whisper tiny', 'Fastest, mishears more', 104e6], ['speech', 'Whisper base', 'Best balance', 161e6], ['speech-small', 'Whisper small', 'Hears better, slower', 375e6], ['speech-turbo', 'Whisper large turbo', 'Hears best, needs a fast computer', 1037e6]];
+// The same ten voices as the phone; the first is the owner's pick.
+const VOICES = [6, 5, 7, 8, 9, 0, 1, 2, 3, 4].map((sid) => [sid, sid < 5 ? `Woman ${sid + 1}` : sid === 6 ? 'Monk' : `Man ${sid - 4}`]);
+const speechPick = () => localStorage.getItem('monk.speech') ?? 'speech';
+const voicePick = () => Number(localStorage.getItem('monk.voice') ?? 6);
+let voiceBusy = false;
+async function drawVoice() {
+  const { have, voice } = await invoke('voice_state');
+  const using = have.includes(speechPick()) ? speechPick() : ['speech', 'speech-turbo', 'speech-small', 'speech-tiny'].find((k) => have.includes(k));
+  $('vmodels').replaceChildren(
+    ...SPEECH_KINDS.map(([kind, name, about, bytes]) => {
+      const on = have.includes(kind);
+      return modelRow(name, `${about} · ${on ? 'On this computer' : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`}`, [
+        button(kind === using ? 'In use' : on ? 'Use' : 'Download', kind === using, async () => {
+          if (!on && !(await getVoiceFile(kind, name))) return;
+          localStorage.setItem('monk.speech', kind);
+          drawVoice();
+        }, voiceBusy || kind === using),
+      ]);
+    }),
+  );
+  $('voices').replaceChildren(
+    ...VOICES.map(([sid, name]) => {
+      const b = button(name, sid !== voicePick(), async () => {
+        if (!voice && !(await getVoiceFile('voice', "Monk AI's voice"))) return;
+        localStorage.setItem('monk.voice', sid);
+        drawVoice();
+        const bytes = await invoke('speak', { text: 'Hi, this is how I sound.', sid }).catch(() => null);
+        if (!bytes || sid !== voicePick()) return;
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+        const a = new Audio(url);
+        a.onended = () => URL.revokeObjectURL(url);
+        a.play().catch(() => {});
+      }, voiceBusy);
+      b.setAttribute('aria-pressed', String(sid === voicePick()));
+      return b;
+    }),
+  );
+}
+async function getVoiceFile(kind, name) {
+  voiceBusy = true;
+  drawVoice();
+  const off = await listen('download', (e) => { if (e.payload.id === `voice-${kind}`) $('vmnote').textContent = `Downloading ${name}… ${Math.floor((100 * e.payload.got) / (e.payload.total || 1))}%`; });
+  try {
+    await invoke('voice_get', { kind });
+    $('vmnote').textContent = 'These turn your speech into text, on this computer.';
+    return true;
+  } catch (e) {
+    $('vmnote').textContent = String(e);
+    return false;
+  } finally {
+    off();
+    voiceBusy = false;
+    drawVoice();
+  }
+}
+
 const vnote = (t) => ($('vnote').textContent = t);
-const hear = (wav) => invoke('transcribe', wav, { headers: { 'x-lang': navigator.language || 'en' } });
+const hear = (wav) => invoke('transcribe', wav, { headers: { 'x-lang': navigator.language || 'en', 'x-speech': speechPick() } });
 
 // The speech model (and for Talk, Monk's voice) downloads once, after a yes.
 async function voiceReady(kinds) {
@@ -858,10 +956,10 @@ async function say(text) {
   }
   // The next sentence is made while one plays.
   const parts = sentences(words);
-  let next = parts.length ? invoke('speak', { text: parts[0] }) : null;
+  let next = parts.length ? invoke('speak', { text: parts[0], sid: voicePick() }) : null;
   for (let i = 0; i < parts.length && talking; i++) {
     const bytes = await next.catch(() => null);
-    next = i + 1 < parts.length ? invoke('speak', { text: parts[i + 1] }) : null;
+    next = i + 1 < parts.length ? invoke('speak', { text: parts[i + 1], sid: voicePick() }) : null;
     if (!bytes || !talking) continue;
     const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
     await new Promise((r) => {

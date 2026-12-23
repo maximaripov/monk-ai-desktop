@@ -26,6 +26,23 @@ pub const SPEECH: [ModelFile; 3] = [
     hf!("csukuangfj/sherpa-onnx-whisper-base", "bb53ee204431c90d314c1cc08d28d23e5b7927cc", "base-tokens.txt", 816_730),
 ];
 
+// The other sizes, picked on the Model page: faster, or better at hearing.
+pub const TINY: [ModelFile; 3] = [
+    hf!("csukuangfj/sherpa-onnx-whisper-tiny", "65176e2deb88badc814a94058666cadccc29b61c", "tiny-encoder.int8.onnx", 12_937_772),
+    hf!("csukuangfj/sherpa-onnx-whisper-tiny", "65176e2deb88badc814a94058666cadccc29b61c", "tiny-decoder.int8.onnx", 89_855_401),
+    hf!("csukuangfj/sherpa-onnx-whisper-tiny", "65176e2deb88badc814a94058666cadccc29b61c", "tiny-tokens.txt", 816_730),
+];
+pub const SMALL: [ModelFile; 3] = [
+    hf!("csukuangfj/sherpa-onnx-whisper-small", "8f3c18b358db4d1f2fc1eae49d75cd20989e4309", "small-encoder.int8.onnx", 112_442_483),
+    hf!("csukuangfj/sherpa-onnx-whisper-small", "8f3c18b358db4d1f2fc1eae49d75cd20989e4309", "small-decoder.int8.onnx", 262_226_114),
+    hf!("csukuangfj/sherpa-onnx-whisper-small", "8f3c18b358db4d1f2fc1eae49d75cd20989e4309", "small-tokens.txt", 816_730),
+];
+pub const TURBO: [ModelFile; 3] = [
+    hf!("csukuangfj/sherpa-onnx-whisper-turbo", "2ca6ff69fc878651b770880507669577ac41c2ff", "turbo-encoder.int8.onnx", 674_716_297),
+    hf!("csukuangfj/sherpa-onnx-whisper-turbo", "2ca6ff69fc878651b770880507669577ac41c2ff", "turbo-decoder.int8.onnx", 361_080_764),
+    hf!("csukuangfj/sherpa-onnx-whisper-turbo", "2ca6ff69fc878651b770880507669577ac41c2ff", "turbo-tokens.txt", 816_730),
+];
+
 // Supertonic 3 int8, the phone's Monk voice (the same files as sherpa-onnx-supertonic-3-tts-int8-2026-05-11).
 pub const VOICE: [ModelFile; 6] = [
     hf!("csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11", "cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4", "duration_predictor.int8.onnx", 3_700_147),
@@ -38,11 +55,14 @@ pub const VOICE: [ModelFile; 6] = [
 // voice.bin holds the ten preset voices; it is listed apart only because the phone picked one by number.
 pub const VOICE_STYLES: ModelFile = hf!("csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11", "cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4", "voice.bin", 517_168);
 // The owner's pick on the phone (2026-12-18): voice M2.
-const MONK_SID: u32 = 6;
+pub const MONK_SID: u32 = 6;
 
 pub fn files(kind: &str) -> Vec<&'static ModelFile> {
     match kind {
         "speech" => SPEECH.iter().collect(),
+        "speech-tiny" => TINY.iter().collect(),
+        "speech-small" => SMALL.iter().collect(),
+        "speech-turbo" => TURBO.iter().collect(),
         "voice" => VOICE.iter().chain(std::iter::once(&VOICE_STYLES)).collect(),
         _ => vec![],
     }
@@ -58,6 +78,12 @@ pub fn ready(data_dir: &Path, kind: &str) -> bool {
     !f.is_empty() && f.iter().all(|m| std::fs::metadata(d.join(m.name)).map(|x| x.len() == m.bytes).unwrap_or(false))
 }
 
+// The picked speech model when it is here, else any that is.
+pub fn speech_kind(data_dir: &Path, picked: &str) -> Option<&'static str> {
+    let all = ["speech", "speech-turbo", "speech-small", "speech-tiny"];
+    all.iter().find(|k| **k == picked && ready(data_dir, k)).or_else(|| all.iter().find(|k| ready(data_dir, k))).copied()
+}
+
 pub fn program(resource_dir: &Path, name: &str) -> PathBuf {
     resource_dir.join("sherpa").join("bin").join(if cfg!(windows) { format!("{name}.exe") } else { name.to_string() })
 }
@@ -66,18 +92,19 @@ fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-pub fn speech_args(model: &Path, wav: &Path, lang: &str) -> Vec<String> {
+pub fn speech_args(model: &Path, kind: &str, wav: &Path, lang: &str) -> Vec<String> {
+    let size = kind.strip_prefix("speech-").unwrap_or("base");
     vec![
-        format!("--whisper-encoder={}", s(&model.join("base-encoder.int8.onnx"))),
-        format!("--whisper-decoder={}", s(&model.join("base-decoder.int8.onnx"))),
-        format!("--tokens={}", s(&model.join("base-tokens.txt"))),
+        format!("--whisper-encoder={}", s(&model.join(format!("{size}-encoder.int8.onnx")))),
+        format!("--whisper-decoder={}", s(&model.join(format!("{size}-decoder.int8.onnx")))),
+        format!("--tokens={}", s(&model.join(format!("{size}-tokens.txt")))),
         format!("--whisper-language={lang}"),
         "--num-threads=4".into(),
         s(wav),
     ]
 }
 
-pub fn voice_args(model: &Path, out: &Path, text: &str) -> Vec<String> {
+pub fn voice_args(model: &Path, out: &Path, text: &str, sid: u32) -> Vec<String> {
     let f = |n: &str| s(&model.join(n));
     vec![
         format!("--supertonic-duration-predictor={}", f("duration_predictor.int8.onnx")),
@@ -87,7 +114,7 @@ pub fn voice_args(model: &Path, out: &Path, text: &str) -> Vec<String> {
         format!("--supertonic-tts-json={}", f("tts.json")),
         format!("--supertonic-unicode-indexer={}", f("unicode_indexer.bin")),
         format!("--supertonic-voice-style={}", f("voice.bin")),
-        format!("--sid={MONK_SID}"),
+        format!("--sid={}", if sid < 10 { sid } else { MONK_SID }),
         "--lang=en".into(),
         "--num-threads=4".into(),
         format!("--output-filename={}", s(out)),
@@ -151,7 +178,14 @@ mod tests {
         assert_eq!(files("speech").len(), 3);
         assert_eq!(files("voice").len(), 7);
         assert!(files("speech").iter().all(|f| f.url.starts_with("https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee2")));
-        let a = voice_args(Path::new("m"), Path::new("o.wav"), "Hi.");
+        let a = voice_args(Path::new("m"), Path::new("o.wav"), "Hi.", 6);
+        assert!(voice_args(Path::new("m"), Path::new("o.wav"), "Hi.", 99).contains(&"--sid=6".to_string()));
+        for k in ["speech-tiny", "speech-small", "speech-turbo"] {
+            let size = &k[7..];
+            assert!(files(k).len() == 3 && files(k).iter().all(|f| f.name.starts_with(size)));
+            assert!(speech_args(Path::new("m"), k, Path::new("a.wav"), "en")[0].ends_with(&format!("{size}-encoder.int8.onnx")));
+        }
+        assert_eq!(speech_kind(Path::new("nowhere"), "speech"), None);
         assert!(a.contains(&"--sid=6".to_string()) && a.last().unwrap() == "Hi.");
         assert!(!ready(Path::new("nowhere"), "speech"));
     }
@@ -169,7 +203,7 @@ mod round_trip {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let data = root.join("target").join("voice-test");
         tauri::async_runtime::block_on(async {
-            for kind in ["speech", "voice"] {
+            for kind in ["speech", "speech-tiny", "voice"] {
                 let d = dir(&data, kind);
                 std::fs::create_dir_all(&d).unwrap();
                 for m in files(kind) {
@@ -186,13 +220,15 @@ mod round_trip {
             let wav = data.join("said.wav");
             let _ = std::fs::remove_file(&wav);
             let t = std::time::Instant::now();
-            run(&program(root, "sherpa-onnx-offline-tts"), &voice_args(&dir(&data, "voice"), &wav, "The weather in Paris is sunny today.")).await.unwrap();
+            run(&program(root, "sherpa-onnx-offline-tts"), &voice_args(&dir(&data, "voice"), &wav, "The weather in Paris is sunny today.", MONK_SID)).await.unwrap();
             println!("spoke in {:?}, {} bytes", t.elapsed(), std::fs::metadata(&wav).unwrap().len());
+            for kind in ["speech", "speech-tiny"] {
             let t = std::time::Instant::now();
-            let out = run(&program(root, "sherpa-onnx-offline"), &speech_args(&dir(&data, "speech"), &wav, "en")).await.unwrap();
+            let out = run(&program(root, "sherpa-onnx-offline"), &speech_args(&dir(&data, kind), kind, &wav, "en")).await.unwrap();
             let said = heard(&out).to_lowercase();
-            println!("heard in {:?}: {said}", t.elapsed());
+            println!("{kind} heard in {:?}: {said}", t.elapsed());
             assert!(said.contains("weather") && said.contains("paris"), "{said}");
+            }
         });
     }
 }

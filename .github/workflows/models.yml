@@ -1,0 +1,28 @@
+# Every day: looks for newer models from the trusted makers and updates catalog/models.json, which both apps read.
+# A push made with this token starts no other workflow, so no installers are built for it.
+name: Model list
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 9 * * *'
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node catalog/update.mjs
+      - run: node catalog/update.mjs --check
+      - name: Save the list if it changed
+        run: |
+          git diff --quiet catalog/models.json && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Model list: newest models' catalog/models.json
+          git pull --rebase --quiet
+          git push

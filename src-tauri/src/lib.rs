@@ -6,6 +6,7 @@ mod link;
 mod llama;
 mod store;
 mod imported;
+mod catalog;
 mod chat;
 mod tasks;
 mod web;
@@ -47,18 +48,8 @@ pub struct Shared {
 }
 
 // Bigger models than the phone can hold, pinned to exact files (same sources as the phone catalog).
-const MODELS: &[(&str, &str, &str)] = &[
-    ("qwen3-8b-q4", "Qwen3 8B", "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf"),
-    ("llama-3.1-8b-q4", "Llama 3.1 8B", "https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/bf5b95e96dac0462e2a09145ec66cae9a3f12067/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"),
-    ("qwen3-4b-q4", "Qwen3 4B", "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf"),
-    ("ministral-3-8b-q4", "Ministral 3 8B", "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF/resolve/0102285ad796bd99af90f58de616092e5630e970/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf"),
-    ("bonsai-2-9b-q2", "Bonsai 2 9B (ternary)", "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/82265ccc78ddaac4700286a35e9badcc32376dd9/Ternary-Bonsai-2-9B-Q2_0.gguf"),
-    // Reads photos: the phone's own vision model (decision 2026-12-11), with its image projector below.
-    ("qwen3-vl-2b-q8", "Qwen3-VL 2B", "https://huggingface.co/ggml-org/Qwen3-VL-2B-Instruct-GGUF/resolve/ea6a11058182570be6436b9a2e4ee7f7b49f908d/Qwen3-VL-2B-Instruct-Q8_0.gguf"),
-];
 
-// Image projectors, saved as <id>.mmproj.gguf next to the model; llama::start loads one when it is there.
-const PROJECTORS: &[(&str, &str)] = &[("qwen3-vl-2b-q8", "https://huggingface.co/ggml-org/Qwen3-VL-2B-Instruct-GGUF/resolve/ea6a11058182570be6436b9a2e4ee7f7b49f908d/mmproj-Qwen3-VL-2B-Instruct-Q8_0.gguf")];
+// Image projectors are saved as <id>.mmproj.gguf next to the model; llama::start loads one when it is there.
 
 fn models_dir(s: &Shared) -> PathBuf {
     s.data_dir.join("models")
@@ -79,7 +70,20 @@ async fn status(shared: tauri::State<'_, Arc<Shared>>) -> Result<Value, String> 
     let ip = local_ip_address::local_ip().map(|i| i.to_string()).unwrap_or_else(|_| "unknown".into());
     let code = pair_code(&ip, &*shared.key.lock().await);
     let st = shared.state.lock().await;
-    let downloaded: Vec<&str> = MODELS.iter().filter(|m| models_dir(&shared).join(format!("{}.gguf", m.0)).exists()).map(|m| m.0).collect();
+    let dir = models_dir(&shared);
+    let models: Vec<Value> = catalog::load(&shared.data_dir)
+        .into_iter()
+        .filter_map(|m| {
+            let downloaded = dir.join(format!("{}.gguf", m.id)).exists();
+            if m.retired && !downloaded {
+                return None;
+            }
+            let mut v = serde_json::to_value(&m).ok()?;
+            v["downloaded"] = json!(downloaded);
+            v["sees"] = json!(m.mmproj.is_some());
+            Some(v)
+        })
+        .collect();
     Ok(json!({
         "model": st.model_name,
         "running": st.server.is_some(),
@@ -92,7 +96,7 @@ async fn status(shared: tauri::State<'_, Arc<Shared>>) -> Result<Value, String> 
         "keyFile": shared.key_source == keys::KeySource::File,
         "plus": shared.data_dir.join(PLUS_FILE).exists(),
         "imported": imported::load(&shared.data_dir).iter().map(|i| json!({ "name": i.name, "path": i.path, "exists": std::path::Path::new(&i.path).exists(), "about": i.about })).collect::<Vec<_>>(),
-        "models": MODELS.iter().map(|m| json!({ "id": m.0, "name": m.1, "downloaded": downloaded.contains(&m.0), "sees": PROJECTORS.iter().any(|p| p.0 == m.0) })).collect::<Vec<_>>(),
+        "models": models,
     }))
 }
 
@@ -138,22 +142,44 @@ async fn stop_model(shared: tauri::State<'_, Arc<Shared>>) -> Result<(), String>
 
 #[tauri::command]
 async fn model_path(shared: tauri::State<'_, Arc<Shared>>, id: String) -> Result<String, String> {
-    MODELS.iter().find(|m| m.0 == id).ok_or("unknown model")?;
+    catalog::find(&shared.data_dir, &id).ok_or("unknown model")?;
     Ok(models_dir(&shared).join(format!("{id}.gguf")).to_string_lossy().into_owned())
 }
 
 #[tauri::command]
 async fn download(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, id: String) -> Result<String, String> {
-    let (_, _, url) = *MODELS.iter().find(|m| m.0 == id).ok_or("unknown model")?;
+    let m = catalog::find(&shared.data_dir, &id).ok_or("unknown model")?;
     let dir = models_dir(&shared);
     tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     // The projector first: once <id>.gguf is there, the model counts as downloaded and must be able to see.
-    if let Some((_, p)) = PROJECTORS.iter().find(|p| p.0 == id) {
-        fetch(&app, &id, p, &dir.join(format!("{id}.mmproj.gguf")), 0, 0).await?;
+    let all = m.file_bytes + m.mmproj.as_ref().map_or(0, |p| p.file_bytes);
+    let mut base = 0;
+    if let Some(p) = &m.mmproj {
+        fetch_exact(&app, &id, &p.url, &dir.join(format!("{id}.mmproj.gguf")), base, all, p.file_bytes).await?;
+        base = p.file_bytes;
     }
     let done = dir.join(format!("{id}.gguf"));
-    fetch(&app, &id, url, &done, 0, 0).await?;
+    fetch_exact(&app, &id, &m.url, &done, base, all, m.file_bytes).await?;
     Ok(done.to_string_lossy().into_owned())
+}
+
+// The newest list of models; true when it changed.
+#[tauri::command]
+async fn models_refresh(shared: tauri::State<'_, Arc<Shared>>) -> Result<bool, String> {
+    Ok(catalog::refresh(&shared.data_dir).await)
+}
+
+// The exact size, as on the phone: a cut-off file is thrown away, never used.
+async fn fetch_exact(app: &tauri::AppHandle, id: &str, url: &str, done: &std::path::Path, base: u64, all: u64, bytes: u64) -> Result<(), String> {
+    if done.exists() {
+        return Ok(());
+    }
+    fetch(app, id, url, done, base, all).await?;
+    if std::fs::metadata(done).map(|x| x.len()).unwrap_or(0) != bytes {
+        let _ = std::fs::remove_file(done);
+        return Err("The download was incomplete. Try again.".into());
+    }
+    Ok(())
 }
 
 // base and all: progress across several files of one download (0 and 0 for a single file).
@@ -189,7 +215,10 @@ async fn fetch(app: &tauri::AppHandle, id: &str, url: &str, done: &std::path::Pa
 // ---------- dictate and talk ----------
 #[tauri::command]
 fn voice_state(shared: tauri::State<'_, Arc<Shared>>) -> Value {
-    json!({ "speech": voice::ready(&shared.data_dir, "speech"), "voice": voice::ready(&shared.data_dir, "voice") })
+    let on = |k: &str| voice::ready(&shared.data_dir, k);
+    // speech: some model that can hear is here. have: each one, for the Model page.
+    let have: Vec<&str> = ["speech", "speech-tiny", "speech-small", "speech-turbo", "voice"].into_iter().filter(|k| on(k)).collect();
+    json!({ "speech": voice::speech_kind(&shared.data_dir, "speech").is_some(), "voice": on("voice"), "have": have })
 }
 
 // kind: speech (Whisper base, about 160 MB) or voice (Supertonic 3, about 145 MB). Progress comes as "download" events.
@@ -224,13 +253,12 @@ async fn voice_get(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
 async fn transcribe(shared: tauri::State<'_, Arc<Shared>>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let tauri::ipc::InvokeBody::Raw(wav) = request.body() else { return Err("No recording.".into()) };
     let lang = voice::language(request.headers().get("x-lang").and_then(|v| v.to_str().ok()).unwrap_or("en"));
-    if !voice::ready(&shared.data_dir, "speech") {
-        return Err("Download the speech model first.".into());
-    }
-    let model = voice::dir(&shared.data_dir, "speech");
+    let picked = request.headers().get("x-speech").and_then(|v| v.to_str().ok()).unwrap_or("speech");
+    let kind = voice::speech_kind(&shared.data_dir, picked).ok_or("Download the speech model first.")?;
+    let model = voice::dir(&shared.data_dir, kind);
     let file = voice::dir(&shared.data_dir, "heard").with_extension("wav");
     tokio::fs::write(&file, wav).await.map_err(|e| e.to_string())?;
-    let out = voice::run(&voice::program(&shared.resource_dir, "sherpa-onnx-offline"), &voice::speech_args(&model, &file, &lang)).await;
+    let out = voice::run(&voice::program(&shared.resource_dir, "sherpa-onnx-offline"), &voice::speech_args(&model, kind, &file, &lang)).await;
     let _ = tokio::fs::remove_file(&file).await;
     Ok(voice::heard(&out?))
 }
@@ -239,14 +267,14 @@ static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0)
 
 // One sentence in Monk's voice, as WAV bytes. Several may be made at once while one plays, so each gets its own file.
 #[tauri::command]
-async fn speak(shared: tauri::State<'_, Arc<Shared>>, text: String) -> Result<tauri::ipc::Response, String> {
+async fn speak(shared: tauri::State<'_, Arc<Shared>>, text: String, sid: Option<u32>) -> Result<tauri::ipc::Response, String> {
     if !voice::ready(&shared.data_dir, "voice") {
         return Err("Download Monk's voice first.".into());
     }
     let text: String = text.chars().take(600).collect();
     let n = SAID.fetch_add(1, Ordering::SeqCst);
     let file = voice::dir(&shared.data_dir, &format!("said-{n}")).with_extension("wav");
-    let r = voice::run(&voice::program(&shared.resource_dir, "sherpa-onnx-offline-tts"), &voice::voice_args(&voice::dir(&shared.data_dir, "voice"), &file, &text)).await;
+    let r = voice::run(&voice::program(&shared.resource_dir, "sherpa-onnx-offline-tts"), &voice::voice_args(&voice::dir(&shared.data_dir, "voice"), &file, &text, sid.unwrap_or(voice::MONK_SID))).await;
     let bytes = tokio::fs::read(&file).await;
     let _ = tokio::fs::remove_file(&file).await;
     r?;
@@ -782,7 +810,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![agent_list, memory_list, memory_delete, chat_stop, web_get, web_set, web_clear, pdf_text, voice_state, voice_get, transcribe, speak,status, start_model, stop_model, model_path, download, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_rename, chat_delete, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
+        .invoke_handler(tauri::generate_handler![agent_list, memory_list, memory_delete, chat_stop, web_get, web_set, web_clear, pdf_text, voice_state, voice_get, transcribe, speak,status, start_model, stop_model, model_path, download, models_refresh, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_rename, chat_delete, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.
