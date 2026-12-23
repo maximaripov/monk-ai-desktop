@@ -132,6 +132,9 @@ export function newest(repos) {
   return [...best.values()];
 }
 
+// Every maker here has a logo in both apps (the phone's makerOf, the desktop's LOGOS). A new maker gets its logo first.
+const HAS_LOGO = /^(qwen|gemma|llama|deepseek|phi|smol|lfm|ministral|mistral|nemotron|granite|hermes|bonsai|minicpm)/;
+
 // What the apps insist on too: they refuse an entry that breaks any of this.
 export function check(models) {
   const ids = new Set();
@@ -139,6 +142,7 @@ export function check(models) {
     assert.match(m.id, /^[a-z0-9][a-z0-9.-]{1,60}$/, m.id);
     assert(!ids.has(m.id), `twice: ${m.id}`);
     ids.add(m.id);
+    assert.match(m.id, HAS_LOGO, `no logo for ${m.id}`);
     for (const f of [m, m.mmproj].filter(Boolean)) {
       assert.match(f.url, /^https:\/\/huggingface\.co\/[\w.-]+\/[\w.-]+\/resolve\/[0-9a-f]{40}\/[\w.-]+\.gguf$/, f.url);
       assert(Number.isInteger(f.fileBytes) && f.fileBytes > 0, m.id);
