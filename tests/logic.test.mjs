@@ -27,4 +27,13 @@ assert.deepEqual(speakParts('Sure. Here is', false), ['Sure.']);
 assert.deepEqual(speakParts('Well that depends a lot on what', false), []);
 assert.deepEqual(speakParts('That depends a lot, on what you', false), ['That depends a lot,']);
 assert.deepEqual(speakParts('```js\nlet a = 1;', true), []);
+// Whatever has been spoken of a half-written reply must still be the start of what the whole reply gives.
+for (const full of [
+  'The weather in Paris is usually mild and pleasant, with some rain. Pack a coat.',
+  'Honestly, I would say yes because it is cheap and quick. Want more?',
+  'It takes about 3.5 hours by train but the bus is cheaper, so people take it.',
+]) {
+  const all = speakParts(full, true);
+  for (let i = 1; i <= full.length; i++) assert.deepEqual(speakParts(full.slice(0, i), false), all.slice(0, speakParts(full.slice(0, i), false).length), full.slice(0, i));
+}
 console.log('logic ok');

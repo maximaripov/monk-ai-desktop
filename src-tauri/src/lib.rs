@@ -257,7 +257,8 @@ async fn transcribe(shared: tauri::State<'_, Arc<Shared>>, request: tauri::ipc::
     let picked = request.headers().get("x-speech").and_then(|v| v.to_str().ok()).unwrap_or("speech");
     let kind = voice::speech_kind(&shared.data_dir, picked).ok_or("Download the speech model first.")?;
     let model = voice::dir(&shared.data_dir, kind);
-    let file = voice::dir(&shared.data_dir, "heard").with_extension("wav");
+    let n = SAID.fetch_add(1, Ordering::SeqCst);
+    let file = voice::dir(&shared.data_dir, &format!("heard-{n}")).with_extension("wav");
     tokio::fs::write(&file, wav).await.map_err(|e| e.to_string())?;
     let out = voice::run(&voice::program(&shared.resource_dir, "sherpa-onnx-offline"), &voice::speech_args(&model, kind, &file, &lang)).await;
     let _ = tokio::fs::remove_file(&file).await;

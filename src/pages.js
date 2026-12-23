@@ -305,7 +305,11 @@ let notes = [];
 let find = '';
 let note = null; // the note being read or edited; no id means a new one
 export async function drawAgents(open) {
-  if (open) { sub = open; note = null; }
+  if (open) {
+    if (note?.id && note.checklist) await saveNote().catch(failed);
+    sub = open;
+    note = null;
+  }
   const tabs = $('agtabs');
   tabs.innerHTML = SUBTABS.map(([k, t, c]) => `<button role="tab" aria-selected="${k === sub}" data-sub="${k}" style="--c:${c}">${t}</button>`).join('');
   for (const b of tabs.querySelectorAll('[data-sub]')) b.onclick = () => { drawAgents(b.dataset.sub); tabs.querySelector(`[data-sub="${sub}"]`)?.focus(); };
@@ -490,17 +494,34 @@ function story(topic, results, taken) {
   }
   return null;
 }
-async function news(topics) {
+const searching = new Map(); // topic -> search under way, so a redraw does not pay twice
+const newsToday = () => {
   const day = dayKey(Date.now());
   const saved = read('monk.news', null);
-  if (saved?.day === day && String(saved.topics) === String(topics)) return saved.stories;
+  return saved?.day === day ? saved : { day, searches: 0, stories: {} };
+};
+function searchTopic(topic) {
+  const day = newsToday();
+  if (day.searches >= 5) return null;
+  // Counted before it is asked: a failed search may still cost credit.
+  save('monk.news', { ...day, searches: day.searches + 1 });
   const date = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-  const answers = await Promise.allSettled(topicsFor(topics).map(async (topic) => ({ topic, results: await invoke('news_search', { topic, date }) })));
-  const good = answers.filter((a) => a.status === 'fulfilled');
-  if (!good.length) throw answers[0]?.reason ?? 'Could not get the news';
-  const taken = new Set();
-  const stories = good.flatMap((a) => story(a.value.topic, a.value.results, taken) ?? []);
-  save('monk.news', { day, topics, stories });
+  const found = invoke('news_search', { topic, date }).then((results) => {
+    const now = newsToday();
+    const taken = new Set(Object.values(now.stories).map((s) => s?.url));
+    save('monk.news', { ...now, stories: { ...now.stories, [topic]: story(topic, results, taken) } });
+  });
+  searching.set(topic, found);
+  found.finally(() => searching.delete(topic)).catch(() => {});
+  return found;
+}
+async function news(topics) {
+  const todays = topicsFor(topics);
+  const asked = todays.filter((t) => !(t in newsToday().stories)).map((t) => searching.get(t) ?? searchTopic(t)).filter(Boolean);
+  const answers = await Promise.allSettled(asked);
+  const stories = todays.flatMap((t) => newsToday().stories[t] ?? []);
+  const failed = answers.find((a) => a.status === 'rejected');
+  if (!stories.length && failed) throw failed.reason;
   return stories;
 }
 
