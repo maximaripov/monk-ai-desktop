@@ -158,9 +158,11 @@ export function newest({ sure, maybe }, most = 56) {
 // A markdown reply as plain words. Half-written code blocks are left out.
 export const speakable = (t) => t.replace(/```[\s\S]*?```/g, ' (code) ').replace(/```[\s\S]*$/, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s{0,3}(#{1,6}|[-*+]|\d+[.)]|>)\s+/gm, '').replace(/[*_`~]/g, '').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
 export const sentences = (t) => (t.match(/[^\n]+?(?:[.!?]+(?=\s|$)|(?=\n)|$)/g) ?? []).map((s) => s.trim()).filter((s) => /[\p{L}\p{N}]/u.test(s));
-// A long first sentence is cut at its first comma, or before "and" or "but", so speaking starts sooner.
+// A long first sentence is cut at its first comma, or before "and" or "but", so speaking starts sooner. The earlier of
+// the two, so the cut does not move when a comma is written after an "and" has already been spoken up to.
 function firstAtComma([first, ...rest]) {
-  const cut = first?.match(/^.{12,}?[,;:](?= )|^.{30,}?(?= (?:and|but|because|so) )/)?.[0].length;
+  const ends = [/^.{12,}?[,;:](?= )/, /^.{30,}?(?= (?:and|but|because|so) )/].map((re) => first?.match(re)?.[0].length).filter(Boolean);
+  const cut = ends.length ? Math.min(...ends) : 0;
   return cut ? [first.slice(0, cut), first.slice(cut + 1), ...rest].filter(Boolean) : [first, ...rest].filter(Boolean);
 }
 // What can be spoken of a reply so far. While it is still being written the last piece is not finished, except that

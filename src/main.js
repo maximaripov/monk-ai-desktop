@@ -96,7 +96,7 @@ function showTab(t, home = true) {
   if (t === 'chat') $('text').focus();
 }
 function showPage(k) {
-  showTab(PRIV.has(k) ? 'priv' : 'set', false);
+  showTab(tab === 'set' || tab === 'priv' ? tab : PRIV.has(k) ? 'priv' : 'set', false);
   for (const p of document.querySelectorAll('#m-set .page')) p.classList.toggle('hidden', p.id !== `p-${k}`);
   DRAW[k]?.();
 }
@@ -837,6 +837,7 @@ async function readOut(text) {
 
 // Talk: listen, answer, speak, and listen again, until the waveform is tapped again.
 let talking = false;
+let talkRun = 0; // goes up on every start and stop, so an old loop ends itself
 let listening = null;
 let voice = null;
 const heardBox = caption($('heard'));
@@ -848,79 +849,87 @@ function drawTalk() {
 
 // One spoken turn. The capsule shows at once and fills with words while you speak. Resolves to what was said, or null
 // when nothing was heard.
-async function hearTurn() {
+async function hearTurn(run) {
   const detect = silenceDetector();
   let samples = 0, loud = 0;
   heardBox.show();
-  listening = await record(detect, (db, n) => {
+  const rec = await record(detect, (db, n) => {
     samples = n;
     // The level too: someone who talks at once leaves the detector no quiet to compare with.
     if (detect.speaking() || db > -40) loud = n;
     heardBox.level(Math.max(0, Math.min(1, (db + 55) / 40)));
   });
+  // Stopped while the microphone was opening.
+  if (run !== talkRun) { rec.stop(); return null; }
+  listening = rec;
   let ended = false;
-  let last = null; // { upTo, text }: the newest live pass
+  let pass = null; // { upTo, text }: the newest live pass, finished or not
   let before = '';
   // One transcription at a time, over the sound so far.
-  const live = (async () => {
+  (async () => {
     while (!ended) {
       await new Promise((r) => setTimeout(r, 500));
-      if (ended || !loud || samples === last?.upTo) continue;
-      const upTo = samples;
-      const wav = await listening.soFar();
-      if (!wav) continue;
-      const text = await hear(wav).catch(() => '');
-      last = { upTo, text };
-      if (!text) continue;
+      if (ended || !loud || samples === pass?.upTo) continue;
+      pass = { upTo: samples, text: rec.soFar().then((w) => (w ? hear(w) : '')).catch(() => '') };
+      const text = await pass.text;
+      if (ended || !text) continue;
       heardBox.words(settle(before, text));
       before = text;
     }
   })();
-  const wav = await listening.wav;
+  const wav = await rec.wav;
   ended = true;
-  heardBox.level(0);
-  await live;
+  if (run !== talkRun) return null;
   listening = null;
+  heardBox.level(0);
   if (!wav) return null;
-  // A live pass that already heard all the speech is the final text: no second transcription.
-  const said = last?.text && last.upTo > loud ? last.text : await hear(wav);
-  if (said) heardBox.words({ sure: said, maybe: '' });
+  // A pass that already heard all the speech is the final text: no second transcription. An older one is not waited for.
+  const said = (pass?.upTo > loud ? await pass.text : '') || (await hear(wav));
+  if (said && run === talkRun) heardBox.words({ sure: said, maybe: '' });
   return said;
 }
 
 $('talk').onclick = async () => {
   if (talking) {
     talking = false;
+    talkRun++;
     listening?.stop();
+    listening = null;
     voice?.stop();
     heardBox.hide();
     if (chatBusy) invoke('chat_stop');
     drawTalk();
     return vnote('');
   }
-  if (!(await voiceReady(['speech', 'voice']))) return;
+  if (!(await voiceReady(['speech', 'voice'])) || talking) return;
   talking = true;
+  const run = ++talkRun;
   reading?.stop();
   drawTalk();
-  while (talking) {
+  while (run === talkRun) {
     vnote('Listening…');
     let said;
     try {
-      said = await hearTurn();
+      said = await hearTurn(run);
     } catch (e) {
+      if (run !== talkRun) break;
       if (e?.name) micError(e);
       else showErr(String(e));
       break;
     }
-    if (!talking) break;
+    if (run !== talkRun) break;
     if (said === null) { vnote('I did not hear anything.'); break; }
     if (!said) continue;
     vnote('Thinking…');
     voice = await speaker(() => { heardBox.hide(); vnote('Speaking… tap the waveform to end.'); });
+    if (run !== talkRun) break;
     const answer = await send(said, voice);
-    if (answer == null || !talking) break;
+    if (answer == null || run !== talkRun) break;
     await voice.done(answer);
   }
+  // Stopped, and perhaps started again: the screen is no longer this loop's.
+  if (run !== talkRun) return;
+  talkRun++;
   voice?.stop();
   heardBox.hide();
   talking = false;

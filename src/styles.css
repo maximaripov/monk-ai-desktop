@@ -410,3 +410,5 @@ input[type="time"] { font: inherit; color: var(--text); background: var(--elemen
 @media (max-width: 900px) { .ring { width: 210px; } .topics { gap: 6px; } }
 @media (prefers-reduced-motion: reduce) { .downline::before { animation: none; } .bars8 i, .ring circle { transition: none; } }
 .page .find input { height: 44px; border-radius: 999px; }
+/* The chat starts below a capsule, so it does not cover the first message. */
+#m-chat:has(.floats > :not(.hidden)) .col { padding-top: 84px; }

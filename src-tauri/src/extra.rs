@@ -48,7 +48,10 @@ fn merged(table: &str, old: Option<&Value>, change: &Value, now: i64) -> Value {
 
 #[tauri::command]
 pub fn synced_list(shared: tauri::State<'_, Arc<Shared>>, table: String) -> Result<Vec<Value>, String> {
-    known(&table)?;
+    // Messages are only read, for the Daily Memo's unfinished chat; save and delete stay closed to them.
+    if table != "messages" {
+        known(&table)?;
+    }
     let st = shared.store.lock().map_err(|_| BUSY)?;
     Ok(st
         .list(&table)
