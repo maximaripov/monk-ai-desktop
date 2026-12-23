@@ -155,6 +155,8 @@ let modelFilter = 'all';
 const isNew = (m) => !!m.added && Date.now() - Date.parse(m.added) < 90 * 86_400_000;
 const inFilter = (m) => modelFilter === 'all' || (modelFilter === 'here' ? m.downloaded : modelFilter === 'small' ? m.fileBytes < 2e9 : m.tags.includes(modelFilter));
 const shownModels = (all) => all.filter(inFilter).sort((a, b) => b.downloaded - a.downloaded || (b.added ?? '').localeCompare(a.added ?? '') || b.fileBytes - a.fileBytes);
+// Chat models under 1.5B often miss memories and details; the phone says so too. The size is read from the name.
+const isSmall = (m) => !m.sees && Number(m.name.match(/([\d.]+)B\b/)?.[1] ?? Infinity) < 1.5;
 function modelFacts(m) {
   const gb = (n) => `${(n / 1e9).toFixed(1)} GB`;
   return [
@@ -163,6 +165,7 @@ function modelFacts(m) {
     m.tags.includes('thinking') && 'Thinks',
     m.tags.includes('coding') && 'Coding',
     `Needs about ${gb(m.requiredMemoryBytes)} of memory`,
+    isSmall(m) && 'Small, can miss things',
     m.notRecommended ? 'Not recommended' : isNew(m) && 'New',
   ].filter(Boolean).join(' · ');
 }
