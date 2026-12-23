@@ -27,7 +27,7 @@ const open = (line) => {
 };
 
 async function call(op, body, req = { t: Date.now(), id: randomBytes(12).toString('hex'), op, body }) {
-  const r = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: seal(JSON.stringify(req)) });
+  const r = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-monk-plus': process.env.MONK_PLUS ?? '' }, body: seal(JSON.stringify(req)) });
   const text = await r.text();
   const lines = text.split('\n').filter(Boolean).map(open);
   for (const l of lines) assert.equal(l?.rid, req.id, 'every line opens under the key and names the request');

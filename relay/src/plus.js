@@ -33,8 +33,13 @@ function kids(d, node) {
 }
 const OID = { '2a8648ce3d040302': 'SHA-256', '2a8648ce3d040303': 'SHA-384', '2a8648ce3d030107': 'P-256', '2b81040022': 'P-384' };
 const oidOf = (d, n) => OID[hex(d.slice(n.body, n.end))];
+// Apple's markers, the same two its own server library checks: 1.2.840.113635.100.6.11.1 (signs App Store purchases)
+// and 1.2.840.113635.100.6.2.1 (the authority above it). Developers hold other certificates under the same root, such
+// as Apple Pay ones, and could sign a fake purchase with those.
+const SIGNS_PURCHASES = '2a864886f76364060b01';
+const APPLE_WWDR = '2a864886f76364060201';
 
-// tbs bytes, the signature hash, the DER signature, and the subject public key (SPKI bytes and curve).
+// tbs bytes, the signature hash, the DER signature, the subject public key (SPKI bytes and curve), and extension OIDs.
 function parseCert(der) {
   const cert = tlv(der, 0);
   const [tbs, alg, sig] = kids(der, cert);
@@ -42,12 +47,14 @@ function parseCert(der) {
   const o = f[0].tag === 0xa0 ? 1 : 0; // optional version
   const spki = f[o + 5];
   const curve = oidOf(der, kids(der, kids(der, spki)[0])[1]);
+  const exts = f.find((n) => n.tag === 0xa3);
   return {
     tbs: der.slice(tbs.start, tbs.end),
     hash: oidOf(der, kids(der, alg)[0]),
     sig: der.slice(sig.body + 1, sig.end), // BIT STRING: skip the unused-bits byte
     spki: der.slice(spki.start, spki.end),
     curve,
+    marks: exts ? kids(der, kids(der, exts)[0]).map((e) => kids(der, e)[0]).map((n) => hex(der.slice(n.body, n.end))) : [],
   };
 }
 
@@ -105,10 +112,11 @@ async function check(jws, root) {
     if (!good) return false;
   }
   if (leaf.curve !== 'P-256') return false;
+  if (!leaf.marks.includes(SIGNS_PURCHASES) || !mid.marks.includes(APPLE_WWDR)) return false;
   const signed = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, await keyOf(leaf), b64(s), new TextEncoder().encode(`${h}.${p}`));
   if (!signed) return false;
   const t = JSON.parse(new TextDecoder().decode(b64(p)));
-  // shortcut: certificate dates and Apple's OID markers on the intermediate and leaf are not checked; the pinned root
-  // and Apple-only issuance cover it for one product. Add them if this ever guards more than Monk+.
+  // shortcut: certificate dates are not checked, since a purchase stays valid after its signing certificate expires.
+  // Check them against signedDate if Apple ever revokes a signing key.
   return t.bundleId === BUNDLE && t.productId === PRODUCT && !t.revocationDate;
 }

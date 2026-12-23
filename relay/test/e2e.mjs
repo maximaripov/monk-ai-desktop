@@ -1,5 +1,6 @@
 // End-to-end check of the relay under `wrangler dev` (default http://127.0.0.1:8787), with a stand-in computer.
 //   node test/e2e.mjs [relay-url]
+// Needs MONK_PLUS, a proof the relay under test accepts (plus.test.js writes one with WRITE_PROOF=<file>).
 // The real computer app is checked by test/e2e-desktop.mjs.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -10,7 +11,7 @@ const BASE = process.argv[2] ?? 'http://127.0.0.1:8787';
 const sha = (b) => createHash('sha512').update(b).digest('hex').slice(0, 64);
 const token = sha(Buffer.concat([Buffer.from('monk-relay-v1'), Buffer.alloc(32, 3)]));
 const room = sha(token);
-const auth = { authorization: `Bearer ${token}` };
+const auth = { authorization: `Bearer ${token}`, 'x-monk-plus': process.env.MONK_PLUS ?? '' };
 const reqUrl = `${BASE}/room/${room}/req`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -41,6 +42,13 @@ const check = async (name, fn) => {
 await check('wrong token is refused before the room', async () => {
   const r = await fetch(reqUrl, { method: 'POST', headers: { authorization: `Bearer ${'0'.repeat(64)}` }, body: 'x' });
   assert.equal(r.status, 401);
+});
+
+await check('no Monk+ proof, or a made-up one, gives 402', async () => {
+  for (const proof of [undefined, 'a.b.c']) {
+    const r = await fetch(reqUrl, { method: 'POST', headers: { authorization: auth.authorization, ...(proof && { 'x-monk-plus': proof }) }, body: 'x' });
+    assert.equal(r.status, 402);
+  }
 });
 
 await check('no computer connected gives 503', async () => {
