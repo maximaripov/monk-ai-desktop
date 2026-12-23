@@ -1,4 +1,7 @@
 import { face } from './face.js';
+import { settle } from './logic.js';
+import * as pages from './pages.js';
+import { caption, speaker } from './talk.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -76,6 +79,8 @@ addEventListener('keydown', (e) => e.key === 'Escape' && !$('modal').classList.c
 // ---------- views (d3, owner 2026-12-20): the phone's five tabs in a capsule, past chats over a blurred chat ----------
 const TABS = { chat: 'm-chat', agents: 'm-agents', mem: 'm-mem', priv: 'm-set', set: 'm-set' };
 const PRIV = new Set(['web', 'vault', 'cmds', 'data']);
+// Pages that are drawn when opened.
+const DRAW = { usage: () => pages.drawUsage(), voice: () => pages.drawVoice(), memo: () => pages.drawMemo(), web: () => pages.drawWeb(web, webChanged) };
 let tab = 'chat';
 function showTab(t, home = true) {
   tab = t;
@@ -85,18 +90,20 @@ function showTab(t, home = true) {
   if (home && (t === 'set' || t === 'priv')) {
     for (const p of document.querySelectorAll('#m-set .page')) p.classList.toggle('hidden', p.id !== `p-home-${t}`);
   }
-  if (t === 'agents') drawAgents();
-  if (t === 'mem') loadMemory();
+  if (t === 'agents') pages.drawAgents();
+  if (t === 'mem') pages.loadMemory();
+  if (t === 'set' && home) pages.drawHome();
   if (t === 'chat') $('text').focus();
 }
 function showPage(k) {
   showTab(PRIV.has(k) ? 'priv' : 'set', false);
   for (const p of document.querySelectorAll('#m-set .page')) p.classList.toggle('hidden', p.id !== `p-${k}`);
   if (k === 'model') {
-    drawVoice();
+    drawVoiceModels();
     // Newer models, when there are any; the page is already drawn with the last list.
     invoke('models_refresh').then((changed) => changed && refresh(), () => {});
   }
+  DRAW[k]?.();
 }
 const showChats = () => showTab('chat');
 for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => showTab(b.dataset.tab);
@@ -295,27 +302,6 @@ async function loadAgents() {
   updateWho();
 }
 
-function drawAgents() {
-  const all = [{ id: null, name: 'Monk AI', about: 'Your own AI, with your memories.' }, ...agents];
-  $('agrid').innerHTML = all.map((a) => `<button class="acard" data-agent="${esc(a.id ?? '')}">${a.id ? face(a, 52) : `<span class="mark">${mark(44)}</span>`}<span><b>${esc(a.name)}</b><span>${esc(a.about ?? 'Start a chat')}</span></span></button>`).join('');
-  for (const b of $('agrid').querySelectorAll('[data-agent]')) b.onclick = () => { showTab('chat'); pickAgent(b.dataset.agent || null); };
-}
-
-async function loadMemory() {
-  const mem = await invoke('memory_list');
-  const when = (ms) => (ms ? new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
-  $('memlist').innerHTML = mem.length
-    ? mem.map((m) => `<div class="mcard">${m.assistant_id && agentOf(m.assistant_id) ? face(agentOf(m.assistant_id), 30) : `<span class="mark cm">${mark(22)}</span>`}<div class="rt"><b>${esc(m.fact)}</b><span>${esc([m.category, when(m.created_at)].filter(Boolean).join(' · '))}</span></div><button class="ib" data-forget="${esc(m.id)}" aria-label="Forget this" title="Forget this">${ICONS.x}</button></div>`).join('')
-    : '<p class="foot">Nothing yet. Monk AI remembers facts you tell it in a chat.</p>';
-  for (const b of $('memlist').querySelectorAll('[data-forget]')) {
-    b.onclick = async () => {
-      if (!(await ask('Forget this?', 'It is removed here and on your phone.', 'Forget'))) return;
-      await invoke('memory_delete', { id: b.dataset.forget }).catch((e) => showErr(String(e)));
-      loadMemory();
-    };
-  }
-}
-
 function updateWho() {
   const a = agentOf(agentId);
   $('who').innerHTML = `${a ? face(a, 22) : `<span class="mark cm">${mark(18)}</span>`}<span>${esc(a ? a.name : 'Monk AI')}</span>${a ? '' : '<b class="ptag">Monk+</b>'}${ICONS.chev}`;
@@ -350,7 +336,7 @@ $('who').onclick = (e) => {
   m.innerHTML =
     '<div class="sec">Start a chat with</div>' +
     [{ id: null, name: 'Monk AI' }, ...agents]
-      .map((x) => `<button class="nb${x.id === agentId ? ' on' : ''}" role="menuitem" data-agent="${esc(x.id ?? '')}">${x.id ? face(x, 22) : `<span class="mark cm">${mark(18)}</span>`}<span class="tt">${esc(x.name)}</span></button>`)
+      .map((x) => `<button class="nb who${x.id === agentId ? ' on' : ''}" style="--c:${pages.hue(x.id ? x : null)}" role="menuitem" data-agent="${esc(x.id ?? '')}">${x.id ? face(x, 22) : `<span class="mark cm">${mark(18)}</span>`}<span class="tt">${esc(x.name)}</span></button>`)
       .join('');
   for (const b of m.querySelectorAll('[data-agent]')) b.onclick = () => pickAgent(b.dataset.agent || null);
   $('mmenu').classList.add('hidden');
@@ -534,11 +520,11 @@ async function readOne(f) {
 }
 $('add').onclick = () => {
   if (pending.length >= MAX_ATTACHMENTS) return showErr(`Up to ${MAX_ATTACHMENTS} photos or files a message.`);
-  $('pick').click();
+  $('attach').click();
 };
-$('pick').onchange = async () => {
-  const files = [...$('pick').files].slice(0, MAX_ATTACHMENTS - pending.length);
-  $('pick').value = '';
+$('attach').onchange = async () => {
+  const files = [...$('attach').files].slice(0, MAX_ATTACHMENTS - pending.length);
+  $('attach').value = '';
   for (const f of files) {
     try {
       pending.push(await readOne(f));
@@ -630,29 +616,15 @@ $('web').onclick = () => {
   localStorage.setItem('monk.web', webOn ? '1' : '0');
   drawWeb();
 };
-let webPick = null;
 async function loadWeb() {
   web = await invoke('web_get');
-  webPick = webPick ?? web.provider ?? web.providers[0]?.id;
-  $('web-list').innerHTML = web.providers
-    .map((p) => `<label class="row"><input type="radio" name="websvc" value="${p.id}"${p.id === webPick ? ' checked' : ''} /><div class="rt"><b>${esc(p.name)}</b><span>${p.id === web.provider ? 'Connected' : esc(p.keyPage)}</span></div></label>`)
-    .join('');
-  for (const r of $('web-list').querySelectorAll('input')) r.onchange = () => { webPick = r.value; };
-  $('web-clear').classList.toggle('hidden', !web.provider);
   drawWeb();
 }
-$('web-save').onclick = async () => {
-  try {
-    await invoke('web_set', { provider: webPick, key: $('web-key').value });
-    $('web-key').value = '';
-    webOn = true;
-    localStorage.setItem('monk.web', '1');
-    await loadWeb();
-  } catch (e) {
-    $('web-note').textContent = String(e);
-  }
-};
-$('web-clear').onclick = async () => { await invoke('web_clear'); await loadWeb(); };
+// A key was saved or removed on the Web search page. Saving one turns the globe on.
+async function webChanged(saved) {
+  if (saved) { webOn = true; localStorage.setItem('monk.web', '1'); }
+  await loadWeb();
+}
 loadWeb();
 
 // While a reply streams, Send turns into Stop, as on the phone.
@@ -670,6 +642,7 @@ function busyButton(on) {
 }
 
 // A thinking model writes "<think>…</think>" first: show the thought dimmed above the answer while it streams.
+const spoken = (text) => (text.includes('</think>') ? text.slice(text.indexOf('</think>') + 8) : /^\s*<think>/.test(text) ? '' : text);
 function live(text) {
   const end = text.indexOf('</think>');
   const thought = (end < 0 ? (/^\s*<think>/.test(text) ? text : '') : text.slice(0, end)).replace('<think>', '').trim();
@@ -679,12 +652,13 @@ function live(text) {
 
 $('say').onsubmit = async (e) => {
   e.preventDefault();
+  reading?.stop();
   if (chatBusy) return invoke('chat_stop');
   await send($('text').value.trim());
 };
 
 // Sends a message and shows the reply as it is written. Returns the answer's text, or null when it was not answered.
-async function send(text) {
+async function send(text, talk) {
   if (!text) return null;
   let answer = null;
   const files = pending;
@@ -709,6 +683,7 @@ async function send(text) {
     if (ev.payload.id && chatId && ev.payload.id !== chatId) return;
     got += ev.payload.token;
     body.innerHTML = live(got);
+    talk?.feed(spoken(got));
     scrollDown();
   });
   // "Searching the web…", then "Searched the web (…)": the line above the reply, as the phone's card.
@@ -718,10 +693,12 @@ async function send(text) {
   });
   try {
     const think = thinkOn && !$('think').classList.contains('hidden');
-    const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId, think, web: webOn && !!web.provider, today: new Date().toDateString(), files });
+    const r = await invoke('chat_send', { conversationId: chatId, text, assistantId: chatId ? null : agentId, think, web: webOn && !!web.provider, today: new Date().toDateString(), files, talk: !!talk });
     chatId = r.id;
-    answer = got.includes('</think>') ? got.slice(got.indexOf('</think>') + 8) : /^\s*<think>/.test(got) ? '' : got;
-    body.innerHTML = live(got) + doneLine({ secs: r.secs, tps: r.tps, out_tokens: r.tokens }, n);
+    // The saved text is the one shown and spoken: Talk cuts a long answer at a sentence end.
+    answer = r.content ?? spoken(got);
+    body.innerHTML = (talk ? doc(answer) : live(got)) + doneLine({ secs: r.secs, tps: r.tps, out_tokens: r.tokens }, n);
+    if (!talk && !talking && $('readaloud').checked) readOut(answer);
     await loadChats();
   } catch (err) {
     // The message was not answered: give the text back so nothing typed is lost.
@@ -750,7 +727,7 @@ const VOICE_SILENCE = { riseDb: 15, quietRiseDb: 8, quietMs: 1500, maxMs: 30000,
 function silenceDetector(o = VOICE_SILENCE) {
   let startAt = null, heard = false, quietSince = null;
   const recent = [];
-  return (db, atMs) => {
+  const detect = (db, atMs) => {
     startAt ??= atMs;
     recent.push(Math.max(db, -90));
     if (recent.length > 50) recent.shift();
@@ -763,6 +740,9 @@ function silenceDetector(o = VOICE_SILENCE) {
     quietSince ??= atMs;
     return atMs - quietSince >= o.quietMs ? 'done' : 'listening';
   };
+  // For the live words: whether the sound being judged now is speech.
+  detect.speaking = () => heard && quietSince === null;
+  return detect;
 }
 
 // 16 kHz mono 16-bit WAV, what the speech model reads.
@@ -779,7 +759,7 @@ function wav16k(samples) {
 // Records until stop() is called or, with onLevel, until it says the turn is over. Resolves to the WAV bytes.
 // shortcut: Linux WebKitGTK keeps the microphone off in web views by default, so dictate and talk may not start there;
 // record in Rust (cpal) if Linux users need them.
-async function record(onLevel) {
+async function record(onLevel, onSound) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   const ctx = new AudioContext();
   const src = ctx.createMediaStreamSource(stream);
@@ -794,6 +774,7 @@ async function record(onLevel) {
     for (const v of x) sum += v * v;
     const db = 20 * Math.log10(Math.sqrt(sum / x.length) || 1e-8);
     const said = onLevel?.(db, performance.now());
+    onSound?.(db, chunks.length);
     if (said && said !== 'listening') finish(said);
   };
   src.connect(node);
@@ -805,21 +786,23 @@ async function record(onLevel) {
     for (const t of stream.getTracks()) t.stop();
     const rate = ctx.sampleRate;
     await ctx.close();
-    if (how === 'no-speech') return null;
-    const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
-    let at = 0;
-    for (const c of chunks) { all.set(c, at); at += c.length; }
-    if (all.length < rate / 4) return null;
-    const off = new OfflineAudioContext(1, Math.ceil((all.length * 16000) / rate), 16000);
-    const buf = off.createBuffer(1, all.length, rate);
-    buf.copyToChannel(all, 0);
-    const s = off.createBufferSource();
-    s.buffer = buf;
-    s.connect(off.destination);
-    s.start();
-    return wav16k((await off.startRendering()).getChannelData(0));
+    return how === 'no-speech' ? null : encode(chunks, rate);
   });
-  return { stop, wav: wavP };
+  return { stop, wav: wavP, soFar: () => encode(chunks.slice(), ctx.sampleRate) };
+}
+async function encode(chunks, rate) {
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  if (all.length < rate / 4) return null;
+  const off = new OfflineAudioContext(1, Math.ceil((all.length * 16000) / rate), 16000);
+  const buf = off.createBuffer(1, all.length, rate);
+  buf.copyToChannel(all, 0);
+  const s = off.createBufferSource();
+  s.buffer = buf;
+  s.connect(off.destination);
+  s.start();
+  return wav16k((await off.startRendering()).getChannelData(0));
 }
 
 // ---------- voice models and voices (Model page) ----------
@@ -829,7 +812,7 @@ const VOICES = [6, 5, 7, 8, 9, 0, 1, 2, 3, 4].map((sid) => [sid, sid < 5 ? `Woma
 const speechPick = () => localStorage.getItem('monk.speech') ?? 'speech';
 const voicePick = () => Number(localStorage.getItem('monk.voice') ?? 6);
 let voiceBusy = false;
-async function drawVoice() {
+async function drawVoiceModels() {
   const { have, voice } = await invoke('voice_state');
   const using = have.includes(speechPick()) ? speechPick() : ['speech', 'speech-turbo', 'speech-small', 'speech-tiny'].find((k) => have.includes(k));
   $('vmodels').replaceChildren(
@@ -839,8 +822,13 @@ async function drawVoice() {
         button(kind === using ? 'In use' : on ? 'Use' : 'Download', kind === using, async () => {
           if (!on && !(await getVoiceFile(kind, name))) return;
           localStorage.setItem('monk.speech', kind);
-          drawVoice();
+          drawVoiceModels();
         }, voiceBusy || kind === using),
+        ...(on ? [button('Delete', true, async () => {
+          if (!(await ask(`Delete ${name}?`, 'You can download it again later. Dictate and Talk need at least one of these.', 'Delete'))) return;
+          await invoke('voice_delete', { kind }).catch((e) => ($('vmnote').textContent = String(e)));
+          drawVoiceModels();
+        }, voiceBusy)] : []),
       ]);
     }),
   );
@@ -849,7 +837,7 @@ async function drawVoice() {
       const b = button(name, sid !== voicePick(), async () => {
         if (!voice && !(await getVoiceFile('voice', "Monk AI's voice"))) return;
         localStorage.setItem('monk.voice', sid);
-        drawVoice();
+        drawVoiceModels();
         const bytes = await invoke('speak', { text: 'Hi, this is how I sound.', sid }).catch(() => null);
         if (!bytes || sid !== voicePick()) return;
         const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
@@ -864,7 +852,7 @@ async function drawVoice() {
 }
 async function getVoiceFile(kind, name) {
   voiceBusy = true;
-  drawVoice();
+  drawVoiceModels();
   const off = await listen('download', (e) => { if (e.payload.id === `voice-${kind}`) $('vmnote').textContent = `Downloading ${name}… ${Math.floor((100 * e.payload.got) / (e.payload.total || 1))}%`; });
   try {
     await invoke('voice_get', { kind });
@@ -876,7 +864,7 @@ async function getVoiceFile(kind, name) {
   } finally {
     off();
     voiceBusy = false;
-    drawVoice();
+    drawVoiceModels();
   }
 }
 
@@ -942,82 +930,115 @@ $('mic').onclick = async () => {
   vnote('');
 };
 
-// The phone's speakable(): a markdown reply as plain words. splitSentences: one sentence at a time.
-const speakable = (t) => t.replace(/```[\s\S]*?```/g, ' (code) ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s{0,3}(#{1,6}|[-*+]|\d+[.)]|>)\s+/gm, '').replace(/[*_`~]/g, '').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
-const sentences = (t) => (t.match(/[^\n]+?(?:[.!?]+(?=\s|$)|(?=\n)|$)/g) ?? []).map((s) => s.trim()).filter((s) => /[\p{L}\p{N}]/u.test(s));
-
-// Monk's voice is American English, as on the phone; other languages use the computer's own voice.
-let playing = null;
-async function say(text) {
-  const words = speakable(text);
-  if (!words) return;
-  if (!/^en\b/i.test(navigator.language || 'en')) {
-    return new Promise((r) => { const u = new SpeechSynthesisUtterance(words); u.onend = u.onerror = r; speechSynthesis.speak(u); playing = { stop: () => speechSynthesis.cancel() }; });
-  }
-  // The next sentence is made while one plays.
-  const parts = sentences(words);
-  let next = parts.length ? invoke('speak', { text: parts[0], sid: voicePick() }) : null;
-  for (let i = 0; i < parts.length && talking; i++) {
-    const bytes = await next.catch(() => null);
-    next = i + 1 < parts.length ? invoke('speak', { text: parts[i + 1], sid: voicePick() }) : null;
-    if (!bytes || !talking) continue;
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
-    await new Promise((r) => {
-      const a = new Audio(url);
-      a.onended = a.onerror = r;
-      playing = { stop: () => { a.pause(); r(); } };
-      a.play().catch(r);
-    });
-    URL.revokeObjectURL(url);
-  }
-  playing = null;
+// Read replies aloud (Voice page): one reply at a time.
+let reading = null;
+async function readOut(text) {
+  reading?.stop();
+  reading = await speaker();
+  reading.done(text);
 }
 
 // Talk: listen, answer, speak, and listen again, until the waveform is tapped again.
 let talking = false;
 let listening = null;
+let voice = null;
+const heardBox = caption($('heard'));
 function drawTalk() {
   $('talk').classList.toggle('live', talking);
   $('talk').setAttribute('aria-pressed', String(talking));
   $('mic').disabled = talking;
 }
+
+// One spoken turn. The capsule shows at once and fills with words while you speak. Resolves to what was said, or null
+// when nothing was heard.
+async function hearTurn() {
+  const detect = silenceDetector();
+  let samples = 0, loud = 0;
+  heardBox.show();
+  listening = await record(detect, (db, n) => {
+    samples = n;
+    // The level too: someone who talks at once leaves the detector no quiet to compare with.
+    if (detect.speaking() || db > -40) loud = n;
+    heardBox.level(Math.max(0, Math.min(1, (db + 55) / 40)));
+  });
+  let ended = false;
+  let last = null; // { upTo, text }: the newest live pass
+  let before = '';
+  // One transcription at a time, over the sound so far.
+  const live = (async () => {
+    while (!ended) {
+      await new Promise((r) => setTimeout(r, 500));
+      if (ended || !loud || samples === last?.upTo) continue;
+      const upTo = samples;
+      const wav = await listening.soFar();
+      if (!wav) continue;
+      const text = await hear(wav).catch(() => '');
+      last = { upTo, text };
+      if (!text) continue;
+      heardBox.words(settle(before, text));
+      before = text;
+    }
+  })();
+  const wav = await listening.wav;
+  ended = true;
+  heardBox.level(0);
+  await live;
+  listening = null;
+  if (!wav) return null;
+  // A live pass that already heard all the speech is the final text: no second transcription.
+  const said = last?.text && last.upTo > loud ? last.text : await hear(wav);
+  if (said) heardBox.words({ sure: said, maybe: '' });
+  return said;
+}
+
 $('talk').onclick = async () => {
   if (talking) {
     talking = false;
     listening?.stop();
-    playing?.stop();
+    voice?.stop();
+    heardBox.hide();
     if (chatBusy) invoke('chat_stop');
     drawTalk();
     return vnote('');
   }
   if (!(await voiceReady(['speech', 'voice']))) return;
   talking = true;
+  reading?.stop();
   drawTalk();
   while (talking) {
     vnote('Listening…');
+    let said;
     try {
-      listening = await record(silenceDetector());
+      said = await hearTurn();
     } catch (e) {
-      micError(e);
+      if (e?.name) micError(e);
+      else showErr(String(e));
       break;
     }
-    const wav = await listening.wav;
-    listening = null;
     if (!talking) break;
-    if (!wav) { vnote('I did not hear anything.'); break; }
+    if (said === null) { vnote('I did not hear anything.'); break; }
+    if (!said) continue;
     vnote('Thinking…');
-    let said = '';
-    try { said = await hear(wav); } catch (e) { showErr(String(e)); break; }
-    if (!said || !talking) continue;
-    const answer = await send(said);
+    voice = await speaker(() => { heardBox.hide(); vnote('Speaking… tap the waveform to end.'); });
+    const answer = await send(said, voice);
     if (answer == null || !talking) break;
-    vnote('Speaking… tap the waveform to end.');
-    await say(answer);
+    await voice.done(answer);
   }
+  voice?.stop();
+  heardBox.hide();
   talking = false;
   drawTalk();
   if (!$('vnote').textContent.startsWith('I did not')) vnote('');
 };
+
+// ---------- the pages of pages.js ----------
+pages.init({ esc, ICONS, mark, logo, ask, showErr, showPage, showTab, pickAgent, openChat, status: () => lastStatus, agents: () => agents, agent: agentOf });
+pages.setupHome();
+pages.setupVoice();
+pages.setupMemory();
+pages.setupAgents();
+pages.setupMemo();
+pages.setupCapsule();
 
 // ---------- settings switches ----------
 $('wipe').onclick = async () => {
@@ -1107,4 +1128,4 @@ setInterval(refresh, 3000);
 // The relay connects in the background, so its line updates too.
 setInterval(showAway, 3000);
 // Chats and agents from the phone arrive with its syncs.
-setInterval(() => !chatBusy && (loadChats(), loadAgents()), 15000);
+setInterval(() => !chatBusy && (loadChats(), loadAgents(), tab === 'agents' && pages.syncAgents()), 15000);

@@ -7,6 +7,40 @@ use crate::store::Record;
 
 const MAX_FACTS: usize = 60;
 
+// Talk is a conversation, not a document (phone's voice/talk.ts, 2026-12-22).
+pub const TALK_NOTE: &str = "\n\nThe user is talking with you out loud, like a phone call. Reply the way a person would: one to three short sentences with only the main point, in plain spoken words. No lists, headings, bold, emoji or links. If there is more to say, offer it in one short question instead of saying it all.";
+
+// Small models ignore "keep it short", so the app ends the answer itself: at the first sentence end past the word
+// limit. None while there is room for more.
+pub fn talk_cut(answer: &str, user_text: &str) -> Option<String> {
+    // A story or a letter was asked for in full, so it gets longer.
+    let piece = regex::Regex::new(r"(?i)\b(story|poem|song|speech|letter|email|recipe)\b").ok()?;
+    // "Dr." and "3." do not end a sentence.
+    let not_end = regex::Regex::new(r"(?i)(\b(dr|mr|mrs|ms|st|vs|etc|e\.g|i\.e)|\b\d+)\.$").ok()?;
+    let most = if piece.is_match(user_text) { 160 } else { 40 };
+    let chars: Vec<(usize, char)> = answer.char_indices().collect();
+    for (i, &(at, c)) in chars.iter().enumerate() {
+        let mut j = i + 1;
+        let end = if ".!?".contains(c) {
+            while j < chars.len() && "\"')*".contains(chars[j].1) {
+                j += 1;
+            }
+            chars.get(j).filter(|x| x.1.is_whitespace()).map(|x| x.0)
+        } else if !c.is_whitespace() && c != ':' && chars.get(j).is_some_and(|x| x.1 == '\n') {
+            Some(at + c.len_utf8())
+        } else {
+            None
+        };
+        if let Some(end) = end {
+            let so_far = answer[..end].trim();
+            if !not_end.is_match(so_far) && so_far.split_whitespace().count() >= most {
+                return Some(so_far.to_string());
+            }
+        }
+    }
+    None
+}
+
 // Same shape as the phone's ids: base-36 milliseconds, a dash, 8 random base-36 characters.
 pub fn new_id(now_ms: i64) -> String {
     const A: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
@@ -106,6 +140,15 @@ pub fn stats(tokens: usize, first_ms: i64, end_ms: i64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn talk_ends_at_a_sentence_past_the_limit() {
+        let long = format!("{}end. And more", "word ".repeat(40));
+        assert_eq!(talk_cut(&long, "hi").unwrap(), format!("{}end.", "word ".repeat(40)));
+        assert_eq!(talk_cut("Short answer. More", "hi"), None);
+        assert_eq!(talk_cut(&format!("{}Dr. Smith", "word ".repeat(40)), "hi"), None);
+        assert_eq!(talk_cut(&long, "tell me a story"), None);
+    }
 
     #[test]
     fn answer_drops_the_think_block() {
