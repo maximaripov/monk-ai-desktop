@@ -242,6 +242,39 @@ async function start(path, name) {
   busy = false;
   refresh();
 }
+// ---------- search Hugging Face (Model page) ----------
+let hfTurn = 0;
+$('hf-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const words = $('hf-q').value.trim();
+  const turn = ++hfTurn;
+  const box = $('hf-found');
+  const say = (text) => { const p = document.createElement('div'); p.className = 'row'; p.textContent = text; box.replaceChildren(p); };
+  box.classList.toggle('hidden', !words);
+  if (!words) return;
+  say('Searching…');
+  try {
+    const found = await invoke('hf_search', { words });
+    if (turn !== hfTurn) return;
+    if (!found.length) return say('Nothing here that this computer can run.');
+    box.replaceChildren(...found.map((m) => modelRow(m.name, `by ${m.by} · ${modelFacts({ ...m, sees: !!m.mmproj })} · ${m.license}`, [
+      button('Download', false, async () => {
+        if (busy) return;
+        try {
+          await invoke('hf_remember', { model: m });
+        } catch (err) {
+          return note(String(err));
+        }
+        get(m);
+      }),
+    ])));
+  } catch (err) {
+    if (turn === hfTurn) say(String(err));
+  }
+};
+// The box's own clear button.
+$('hf-q').oninput = () => { if (!$('hf-q').value) $('hf-form').requestSubmit(); };
+
 async function run(m) {
   start(await invoke('model_path', { id: m.id }), m.name);
 }

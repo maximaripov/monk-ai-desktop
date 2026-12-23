@@ -86,7 +86,7 @@
         <section class="page home hidden" id="p-home-priv">
         <div class="shield"><span data-icon="shield"></span><h1>Your chats stay on your devices</h1><p>No account, no tracking.</p></div>
         <div class="trio"><div class="glass"><b>Chats</b><span>On your devices</span></div><div class="glass"><b>Model</b><span>Offline</span></div><div class="glass"><b>Voice</b><span>Never sent</span></div></div>
-        <p class="foot">Chats and memories stay on this computer and on your paired phone (sent there encrypted). The model runs offline. Voice is turned into text here and the recording is deleted. What goes out: downloads, a check for newer models when you open the Model page, searches and news when you use them, the encrypted relay in away mode, and what your phone asks of the vault or commands.</p>
+        <p class="foot">Chats and memories stay on this computer and on your paired phone (sent there encrypted). The model runs offline. Voice is turned into text here and the recording is deleted. What goes out: downloads, a check for newer models when you open the Model page, model searches on Hugging Face, searches and news when you use them, the encrypted relay in away mode, and what your phone asks of the vault or commands.</p>
         <div class="grp nav">
           <div class="sec">Access</div>
           <button class="nb" data-page="web"><span class="ic" data-icon="globe"></span><span class="tt">Web search</span></button>
@@ -102,6 +102,8 @@
           <div class="grp"><div class="row"><div class="ml" id="running">No model running.</div><button class="btn ghost" id="stop">Stop</button></div></div>
           <p class="foot">Your phone uses this model when it is paired. Closing the window keeps it running in the tray.</p>
           <h4>Models</h4>
+          <form class="find" id="hf-form" role="search"><input type="search" id="hf-q" placeholder="Search Hugging Face" aria-label="Search Hugging Face" maxlength="80" /></form>
+          <div class="grp hidden" id="hf-found" aria-live="polite"></div>
           <div class="chips" id="mfilters" role="group" aria-label="Show"></div>
           <div class="grp" id="models"></div>
           <div class="acts"><button class="btn" id="pick">Import model…</button></div>

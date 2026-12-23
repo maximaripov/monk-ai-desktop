@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 const BUNDLED: &str = include_str!("../../catalog/models.json");
 const URL: &str = "https://raw.githubusercontent.com/maximaripov/monk-ai-desktop/main/catalog/models.json";
 const FILE: &str = "models-list.json";
+const FOUND: &str = "found-models.json";
 const FRESH: Duration = Duration::from_secs(12 * 3600);
 const MAX_LIST_BYTES: usize = 2_000_000;
 
@@ -40,7 +41,9 @@ pub struct Model {
     #[serde(default)]
     pub retired: bool,
     #[serde(default)]
-    apps: std::collections::HashMap<String, String>,
+    pub apps: std::collections::HashMap<String, String>,
+    // The maker, for a model found by searching Hugging Face.
+    pub by: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -61,7 +64,7 @@ fn good_url(u: &str) -> bool {
 }
 
 // The id becomes a file name.
-fn good(m: &Model) -> bool {
+pub fn good(m: &Model) -> bool {
     let id_ok = m.id.len() <= 62 && m.id.starts_with(|c: char| c.is_ascii_alphanumeric()) && m.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-');
     id_ok && !m.name.is_empty() && m.file_bytes > 0 && good_url(&m.url) && m.mmproj.as_ref().is_none_or(|p| p.file_bytes > 0 && good_url(&p.url))
 }
@@ -83,7 +86,30 @@ pub fn load(data_dir: &Path) -> Vec<Model> {
             out.push(Model { retired: fresh || m.retired, ..m });
         }
     }
+    // Found by searching: only listed once it is on this computer.
+    for m in found(data_dir) {
+        if !out.iter().any(|x| x.id == m.id) {
+            out.push(Model { retired: true, ..m });
+        }
+    }
     out
+}
+
+fn found(data_dir: &Path) -> Vec<Model> {
+    let all: Vec<Model> = std::fs::read_to_string(data_dir.join(FOUND)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    all.into_iter().filter(good).collect()
+}
+
+// Before a found model's download starts. It comes back from the window, so it is checked again.
+pub fn remember(data_dir: &Path, m: Model) -> Result<(), String> {
+    if !good(&m) {
+        return Err("That model cannot be used here.".into());
+    }
+    let mut all = found(data_dir);
+    all.retain(|x| x.id != m.id);
+    all.push(m);
+    std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
+    std::fs::write(data_dir.join(FOUND), serde_json::to_string(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 pub fn find(data_dir: &Path, id: &str) -> Option<Model> {

@@ -2,6 +2,7 @@
 // over the local network, end-to-end encrypted with a key shared by QR code.
 mod crypto;
 mod extra;
+mod hf;
 mod keys;
 mod link;
 mod llama;
@@ -162,6 +163,16 @@ async fn download(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>, 
     let done = dir.join(format!("{id}.gguf"));
     fetch_exact(&app, &id, &m.url, &done, base, all, m.file_bytes).await?;
     Ok(done.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn hf_search(words: String) -> Result<Vec<catalog::Model>, String> {
+    hf::search(&words).await
+}
+
+#[tauri::command]
+fn hf_remember(shared: tauri::State<'_, Arc<Shared>>, model: catalog::Model) -> Result<(), String> {
+    catalog::remember(&shared.data_dir, model)
 }
 
 // The newest list of models; true when it changed.
@@ -824,7 +835,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![extra::synced_list, extra::synced_save, extra::synced_delete, extra::usage_list, extra::news_search, extra::web_key_tail, extra::voice_delete, agent_list, memory_list, memory_delete, chat_stop, web_get, web_set, web_clear, pdf_text, voice_state, voice_get, transcribe, speak,status, start_model, stop_model, model_path, download, models_refresh, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_rename, chat_delete, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
+        .invoke_handler(tauri::generate_handler![extra::synced_list, extra::synced_save, extra::synced_delete, extra::usage_list, extra::news_search, extra::web_key_tail, extra::voice_delete, agent_list, memory_list, memory_delete, chat_stop, web_get, web_set, web_clear, pdf_text, voice_state, voice_get, transcribe, speak,status, start_model, stop_model, model_path, download, models_refresh, hf_search, hf_remember, new_pairing, autostart, set_autostart, chat_list, chat_open, chat_rename, chat_delete, chat_send, wipe_synced, import_model, remove_import, vault_folder, set_vault, commands_on, set_commands, away_mode, set_away, set_awake])
         .build(tauri::generate_context!())
         .expect("error while building Monk AI")
         // Closing the window stops llama-server too, so it never keeps the memory and port after Monk AI quits.
