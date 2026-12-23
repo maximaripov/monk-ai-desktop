@@ -51,8 +51,9 @@ export class Room extends DurableObject {
     return this.forward(req);
   }
 
+  // A replaced connection stays listed until its close finishes, which a computer that lost its network never does.
   desk() {
-    return this.ctx.getWebSockets()[0];
+    return this.ctx.getWebSockets().find((ws) => ws.readyState === WebSocket.OPEN);
   }
 
   async forward(req) {
