@@ -28,6 +28,10 @@
           </div>
         </header>
         <div class="menu cmenu hidden" id="cmenu" role="menu"></div>
+        <div class="floats">
+          <button class="capsule hidden" id="capsule"><span id="capsule-title"></span><b id="capsule-pct"></b></button>
+          <div class="heard hidden" id="heard" role="status" aria-live="polite"><span class="bars8" aria-hidden="true"></span><p></p></div>
+        </div>
         <div class="scroll" id="scroll">
           <div class="empty" id="empty">
             <div id="hello-face"></div>
@@ -52,24 +56,37 @@
       </main>
 
       <main class="main hidden" id="m-agents">
-        <section class="page wide"><h1>Agents</h1><p class="foot lead">Your phone's agents. Pick one to start a chat with it.</p><div class="agrid" id="agrid"></div></section>
+        <section class="page"><h1>Agents<button class="rb add hidden" id="ag-add" aria-label="Add note" title="Add note" data-icon="plus"></button></h1><div class="subtabs" id="agtabs" role="tablist" aria-label="Agents, notes, agenda"></div><div id="ag-root"></div></section>
       </main>
       <main class="main hidden" id="m-mem">
-        <section class="page"><h1>Memory</h1><p class="foot lead">What Monk AI knows about you. Shared with your phone.</p><div class="mlist" id="memlist"></div></section>
+        <section class="page"><h1>Memory<button class="rb add" id="mem-add" aria-label="Add a fact" title="Add a fact" data-icon="plus"></button></h1><p class="foot lead">What Monk AI knows about you. Shared with your phone.</p><div id="mem-root"></div></section>
       </main>
       <main class="main hidden" id="m-set">
         <section class="page home" id="p-home-set"><h1>Settings</h1>
         <div class="grp plus"><span class="mark" data-mark="34"></span><div class="rt"><b>Monk+ is on</b><span>Unlocked by your iPhone</span></div></div>
-        <div class="grp nav">
-          <div class="sec">This computer</div>
-          <button class="nb" data-page="model"><span class="ic" data-icon="cpu"></span><span class="tt">Model</span></button>
-          <button class="nb" data-page="start"><span class="ic" data-icon="power"></span><span class="tt">Start and close</span></button>
-          <div class="sec">Your phone</div>
-          <button class="nb" data-page="pair"><span class="ic" data-icon="phone"></span><span class="tt">Pair your phone</span></button>
-          <button class="nb" data-page="away"><span class="ic" data-icon="cloud"></span><span class="tt">Away from home</span></button>
+        <div class="home-grid">
+          <div class="glass ucard">
+            <div class="uhead"><button id="u-open" data-page="usage">Usage</button><span><b id="u-total">0</b> tokens</span></div>
+            <div class="ubody"><select id="u-range" aria-label="Time shown"></select><div id="u-line"></div></div>
+          </div>
+          <div class="glass hero"><span id="hero-logo"></span><div class="rt"><small>MODEL IN USE</small><b id="hero-name">No model yet</b><span id="hero-sub"></span></div><button class="btn" id="hero-go" data-page="model">Pick</button></div>
+          <div class="tiles">
+            <button class="glass" data-page="voice" style="--c:#d2b072"><span class="tic" data-icon="mic"></span><b>Voice</b><span id="t-voice"></span></button>
+            <button class="glass" data-page="web" style="--c:#86a5d4"><span class="tic" data-icon="globe"></span><b>Web search</b><span id="t-web"></span></button>
+            <button class="glass" data-page="pair" style="--c:#7fb89a"><span class="tic" data-icon="phone"></span><b>Pair your phone</b><span id="t-pair"></span></button>
+            <button class="glass" data-page="away" style="--c:#cf9aa3"><span class="tic" data-icon="cloud"></span><b>Away from home</b><span id="t-away"></span></button>
+          </div>
+          <button class="glass strong memobox" data-page="memo"><span class="mark" data-mark="30"></span><span class="rt"><b>Daily Memo</b><span id="t-memo">Your day on one page</span></span></button>
+          <div class="smallboxes">
+            <button class="glass" data-page="vault" style="--c:#7fb89a"><span data-icon="folder"></span><b>Obsidian vault</b><span id="t-vault"></span></button>
+            <button class="glass" data-page="start" style="--c:#8fbdd0"><span data-icon="power"></span><b>Start and close</b><span id="t-start"></span></button>
+          </div>
         </div>
         </section>
-        <section class="page home hidden" id="p-home-priv"><h1>Privacy</h1><p class="foot lead">Everything stays on this computer and your phone. These are the only ways anything leaves.</p>
+        <section class="page home hidden" id="p-home-priv">
+        <div class="shield"><span data-icon="shield"></span><h1>Your chats stay on your devices</h1><p>No account, no tracking.</p></div>
+        <div class="trio"><div class="glass"><b>Chats</b><span>On your devices</span></div><div class="glass"><b>Model</b><span>Offline</span></div><div class="glass"><b>Voice</b><span>Never sent</span></div></div>
+        <p class="foot">Chats and memories stay on this computer and on your paired phone (sent there encrypted). The model runs offline. Voice is turned into text here and the recording is deleted. What goes out: downloads, searches and news when you use them, the encrypted relay in away mode, and what your phone asks of the vault or commands.</p>
         <div class="grp nav">
           <div class="sec">Access</div>
           <button class="nb" data-page="web"><span class="ic" data-icon="globe"></span><span class="tt">Web search</span></button>
@@ -121,12 +138,38 @@
 
         <section class="page" id="p-web">
           <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Web search</h1>
-          <h4>Search service</h4>
-          <div class="grp" id="web-list"></div>
-          <h4>Your key</h4>
-          <div class="grp"><div class="row"><input class="field" id="web-key" type="password" placeholder="Paste the key from your service" autocomplete="off" spellcheck="false" /><button class="btn" id="web-save">Save</button></div></div>
-          <div class="acts"><button class="btn ghost danger hidden" id="web-clear">Disconnect</button></div>
-          <p class="foot" id="web-note">Turn on the globe in a chat and Monk AI searches the web for questions. Only the search words go to the service, with your own key. The key stays in this computer's secure store and is never synced.</p>
+          <div id="web-root"></div>
+        </section>
+
+        <section class="page" id="p-usage">
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Usage</h1>
+          <div id="usage-root"></div>
+        </section>
+
+        <section class="page" id="p-voice">
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Voice</h1>
+          <h2>When you talk</h2>
+          <div class="glass list-box"><div class="row" id="v-speech"></div></div>
+          <p class="foot">Your voice becomes text here and never leaves this computer.</p>
+          <h2>When Monk AI answers</h2>
+          <div class="glass list-box"><div class="row" id="v-voice"></div>
+            <label class="row"><span class="tic" data-icon="chat"></span><div class="rt"><b>Read replies aloud</b><span>Every reply, by itself</span></div><input type="checkbox" class="tg" id="readaloud" /></label></div>
+          <p class="foot">Without Monk AI's voice, your computer's own voice reads replies.</p>
+          <p class="foot bad" id="v-note" role="alert"></p>
+        </section>
+
+        <section class="page" id="p-memo">
+          <h1><button class="rb back" data-back aria-label="Back" data-icon="back"></button>Daily Memo</h1>
+          <p class="foot lead" id="memo-date"></p>
+          <div class="grp" id="memo-set"></div>
+          <div id="memo-topics">
+            <h4>News topics</h4>
+            <div class="chips" id="topic-chips"></div>
+            <form class="topicform" id="topic-form"><input class="field" id="topic-new" maxlength="60" placeholder="Add a topic, like space" aria-label="Add a news topic" autocomplete="off" /><button class="btn">Add</button></form>
+            <p class="foot">News uses your own search key. Only the topic words and the date go out, at most five searches a day.</p>
+          </div>
+          <h4>Down the line</h4>
+          <div class="downline" id="memo-line"></div>
         </section>
 
         <section class="page" id="p-vault">
