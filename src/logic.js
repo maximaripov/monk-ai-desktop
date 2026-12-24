@@ -174,11 +174,12 @@ export function speakParts(text, done) {
 
 // Model settings, as on the phone (llm/tuning.ts): only changed values are saved, one set per model. The usual context
 // is 8k here, 4k on the phone.
-export const DEFAULT_TUNING = { context: 8192, temperature: 0.8, answer: 1024, topP: 0.95, topK: 40, minP: 0.05, repeat: 1, same: false };
+export const DEFAULT_TUNING = { context: 8192, temperature: 0.8, topP: 0.95, topK: 40, minP: 0.05, repeat: 1, same: false };
 export const tuningOf = (all, name) => ({ ...DEFAULT_TUNING, ...all[name] });
 export function withTuning(all, name, t) {
   const changed = Object.fromEntries(Object.keys(DEFAULT_TUNING).filter((k) => t[k] !== DEFAULT_TUNING[k]).map((k) => [k, t[k]]));
   const { [name]: _, ...rest } = all;
   return Object.keys(changed).length ? { ...rest, [name]: changed } : rest;
 }
-export const samplingOf = (t) => ({ n_predict: t.answer, temperature: t.temperature, top_p: t.topP, top_k: t.topK, min_p: t.minP, penalty_repeat: t.repeat, seed: t.same ? 42 : -1 });
+// n_predict -1: no limit on an answer, as on the phone.
+export const samplingOf = (t) => ({ n_predict: -1, temperature: t.temperature, top_p: t.topP, top_k: t.topK, min_p: t.minP, penalty_repeat: t.repeat, seed: t.same ? 42 : -1 });

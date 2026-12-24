@@ -230,7 +230,6 @@ const tunings = () => JSON.parse(localStorage.getItem(TUNING) ?? '{}');
 const BASIC = [
   { k: 'context', title: 'Context window', desc: 'How much of the chat it can remember at once. A bigger one needs more memory.', opts: [[8192, '8k'], [16384, '16k'], [32768, '32k']], show: (v) => `${v / 1024}k` },
   { k: 'temperature', title: 'Temperature', desc: 'How freely it picks its words.', min: 0, max: 1.5, step: 0.1, ends: ['Exact', 'Creative'] },
-  { k: 'answer', title: 'Longest answer', desc: 'Where it stops, even mid-answer. Thinking counts too.', opts: [[512, 'Short'], [1024, 'Normal'], [2048, 'Long']], show: (v) => `${v.toLocaleString('en-US')} tokens` },
   { k: 'think', title: 'Think before answering', desc: 'Slower, better on hard questions. Counts for every model that can think.' },
 ];
 const MORE = [

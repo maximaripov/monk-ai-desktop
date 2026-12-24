@@ -219,7 +219,9 @@ fn to_openai(b: &Value) -> Value {
     if let Some(v) = b["seed"].as_u64() {
         out["seed"] = json!(v.min(u32::MAX as u64 - 1));
     }
-    out["max_tokens"] = json!(b["n_predict"].as_u64().unwrap_or(1024).min(4096));
+    // Small numbers are the phone's short passes (titles, cards). Anything else is a reply, which has no limit: it ends
+    // when the model is done or the context is full.
+    out["max_tokens"] = json!(b["n_predict"].as_u64().filter(|n| *n <= 4096).map_or(-1, |n| n as i64));
     out["chat_template_kwargs"] = json!({ "enable_thinking": b["enable_thinking"].as_bool().unwrap_or(false) });
     // JSON output: a thinking model's <think> breaks the grammar, so have llama-server take the thought out first.
     if !b["response_format"].is_null() {
@@ -230,7 +232,8 @@ fn to_openai(b: &Value) -> Value {
 
 pub(crate) async fn chat(port: u16, api_key: String, body: Value, tx: tokio::sync::mpsc::Sender<Value>) {
     let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
-    let res = match reqwest::Client::new().post(url).bearer_auth(api_key).json(&to_openai(&body)).send().await {
+    let body = to_openai(&body);
+    let res = match reqwest::Client::new().post(url).bearer_auth(api_key).json(&body).send().await {
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
             let _ = tx.send(json!({ "error": format!("The computer's model refused the request ({}).", r.status().as_u16()) })).await;
@@ -244,6 +247,7 @@ pub(crate) async fn chat(port: u16, api_key: String, body: Value, tx: tokio::syn
     let mut content = String::new();
     let mut calls: Vec<Value> = Vec::new();
     let mut usage = json!({});
+    let mut finish = String::new();
     let mut buf = String::new();
     let mut stream = res.bytes_stream();
     while let Some(Ok(chunk)) = stream.next().await {
@@ -258,6 +262,9 @@ pub(crate) async fn chat(port: u16, api_key: String, body: Value, tx: tokio::syn
             let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
             if v["usage"].is_object() {
                 usage = v["usage"].clone();
+            }
+            if let Some(f) = v["choices"][0]["finish_reason"].as_str() {
+                finish = f.to_string();
             }
             let delta = &v["choices"][0]["delta"];
             if let Some(t) = delta["content"].as_str() {
@@ -286,6 +293,7 @@ pub(crate) async fn chat(port: u16, api_key: String, body: Value, tx: tokio::syn
             }
         }
     }
+    let out_of_room = finish == "length" && body["max_tokens"] == -1;
     let _ = tx
         .send(json!({
             "done": true,
@@ -293,6 +301,8 @@ pub(crate) async fn chat(port: u16, api_key: String, body: Value, tx: tokio::syn
             "tool_calls": calls,
             "tokens_evaluated": usage["prompt_tokens"].as_u64().unwrap_or(0),
             "tokens_predicted": usage["completion_tokens"].as_u64().unwrap_or(0),
+            // Without a token limit, "length" means the context is full.
+            "context_full": out_of_room,
         }))
         .await;
 }
@@ -396,7 +406,9 @@ mod tests {
     fn only_allowed_fields_reach_llama_server() {
         let b = json!({ "messages": [], "n_predict": 99999, "enable_thinking": true, "slot_id": 3, "model": "/etc/passwd" });
         let o = to_openai(&b);
-        assert_eq!(o["max_tokens"], 4096);
+        assert_eq!(o["max_tokens"], -1);
+        assert_eq!(to_openai(&json!({ "messages": [], "n_predict": -1 }))["max_tokens"], -1);
+        assert_eq!(to_openai(&json!({ "messages": [], "n_predict": 500 }))["max_tokens"], 500);
         let d = to_openai(&json!({ "messages": [], "dry_multiplier": 0.8, "dry_penalty_last_n": -1 }));
         assert_eq!(d["dry_multiplier"], 0.8);
         assert_eq!(d["dry_penalty_last_n"], 131_072);

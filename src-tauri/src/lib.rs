@@ -579,7 +579,7 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
         let _ = app.emit("chat-token", json!({ "id": id, "token": t }));
         drop(tx);
     } else if !STOP.load(Ordering::SeqCst) {
-        let mut body = json!({ "messages": prompt, "enable_thinking": think.unwrap_or(false), "n_predict": 1024, "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": -1 });
+        let mut body = json!({ "messages": prompt, "enable_thinking": think.unwrap_or(false), "n_predict": -1, "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": -1 });
         // Model settings from the window; link.rs keeps each value in range.
         for k in ["n_predict", "temperature", "top_p", "top_k", "min_p", "penalty_repeat", "seed"] {
             if let Some(v) = tuning.as_ref().map(|t| &t[k]).filter(|v| v.is_number()) {
@@ -613,6 +613,9 @@ async fn chat_send(app: tauri::AppHandle, shared: tauri::State<'_, Arc<Shared>>,
         }
         if l["done"] == true {
             reply = l["content"].as_str().unwrap_or("").to_string();
+            if l["context_full"] == true && chat::answer(&reply).is_empty() {
+                return Err("The model ran out of room before it could answer. Turn off Think, start a new chat, or pick a bigger context window in Model settings.".into());
+            }
         }
     }
     // out_tokens and tps are the phone's own message columns, so they sync; secs (time to the first word) stays here.

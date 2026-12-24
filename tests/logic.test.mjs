@@ -43,4 +43,6 @@ const tuned = withTuning({}, 'Qwen3 8B', { ...DEFAULT_TUNING, temperature: 0.2, 
 assert.deepEqual(tuned, { 'Qwen3 8B': { temperature: 0.2, same: true } });
 assert.equal(tuningOf(tuned, 'Qwen3 8B').context, 8192);
 assert.deepEqual(withTuning(tuned, 'Qwen3 8B', DEFAULT_TUNING), {});
+// No limit on an answer, also when an older version saved one.
+assert.equal(samplingOf(tuningOf({ m: { answer: 512 } }, 'm')).n_predict, -1);
 assert.deepEqual([samplingOf(tuningOf(tuned, 'Qwen3 8B')).seed, samplingOf(DEFAULT_TUNING).seed], [42, -1]);
