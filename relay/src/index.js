@@ -1,17 +1,21 @@
 // Monk AI relay (Phase 4+5, Track A): lets the phone reach the paired computer away from home.
 //   GET  /room/<room>/desktop  WebSocket, held open by the computer app
 //   POST /room/<room>/req      one sealed request from the phone; the reply lines stream back
-// Both send "Authorization: Bearer <token>". Bodies are the same NaCl secretboxes the home link uses; the relay
+//   GET  /signed-in, /client.json  sign-in to connectors (signin.js)
+// The room calls send "Authorization: Bearer <token>". Bodies are the same NaCl secretboxes the home link uses; the relay
 // passes them through untouched and never logs them. One Durable Object ("room") per pairing.
 import { DurableObject } from 'cloudflare:workers';
 
 import { plusOk } from './plus.js';
 import { admit, FIRST_FRAME_MS, frames, MAX_BODY, MAX_PENDING, MAX_REPLY, roomOk } from './protocol.js';
+import { signIn } from './signin.js';
 
 const empty = (status) => new Response(null, { status });
 
 export default {
   async fetch(req, env) {
+    const page = signIn(req.method, req.url);
+    if (page) return new Response(page.body, page);
     const m = new URL(req.url).pathname.match(/^\/room\/([0-9a-f]{64})\/(desktop|req)$/);
     if (!m) return empty(404);
     const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');

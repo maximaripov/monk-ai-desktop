@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/protocol.test.js test/plus.test.js",
+    "test": "node --test test/protocol.test.js test/plus.test.js test/signin.test.js",
     "dev": "wrangler dev --port 8787",
     "e2e": "node test/e2e.mjs"
   },
